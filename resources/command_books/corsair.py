@@ -394,21 +394,61 @@ def _stop_casting():
             or _precise() or _moving_pause())
 
 
+# --- Casting cooldown skills reliably. The game ignores a skill key pressed while the previous skill is still
+# animating, and the minimap shows nothing when that happens, so a cast cannot be checked. Instead each cooldown
+# skill waits a moment for the chain to finish, is held a little longer, keeps everything else quiet while it
+# animates, and the long ones are pressed again a few seconds later in case the first press was lost.
+CAST_LEAD = (0.20, 0.32)            # wait before the key, so the chain skill before it has finished
+CAST_HOLD = (0.07, 0.11)            # how long the key is held
+CAST_ANIMATION_DEFAULT = 0.45       # seconds nothing else is pressed after a cooldown skill ...
+CAST_ANIMATION = {                  # ... or longer for the skills with a long animation (by Key name)
+    'LIGHTNING_SPEAR_MULTISTRIKE': 1.2, 'SHARK_TORPEDO': 0.9, 'THUNDER_WALL_SEA_WAVE': 1.4,
+    'TRUE_ARACHNID_REFLECTION': 1.0, 'ERDA_SHOWER': 0.7, 'ERDA_NOVA': 0.6,
+}
+RECAST_MIN_COOLDOWN = 30            # skills with at least this cooldown get the extra presses ...
+RECAST_AFTER = 3.5                  # ... this many seconds after the first press ...
+RECAST_TRIES = 2                    # ... this many times (a press on a skill that is cooling down does nothing)
+_recasts = {}                       # skill name -> [time of the next extra press, presses left]
+
+
+def _press_cooldown_skill(name, extra=False):
+    """One careful press of a cooldown skill. Returns False if it was cut short by a pause or a rune.
+    An extra press (see RECAST_AFTER) is mostly on a skill that is already cooling down, so it does not wait
+    for an animation."""
+    time.sleep(random.uniform(*CAST_LEAD) * (0.6 if extra else 1.0))
+    if _stop_casting():
+        return False
+    _throttle()
+    press(getattr(Key, name), SKILL_PRESS_COUNTS.get(name, 1), down_time=random.uniform(*CAST_HOLD), up_time=_gap())
+    time.sleep(0.25 if extra else CAST_ANIMATION.get(name, CAST_ANIMATION_DEFAULT) + random.uniform(0.0, 0.2))
+    return True
+
+
 def _cast_ready_cooldowns():
     """Casts the cooldown skills that are ready (and have a key). The chain stops for each one and carries on
     right after, so the skills are used as soon as they come back, wherever the character is."""
     tracker = _cooldown_tracker()
     if tracker is None:
         return
+    for name, (due, left) in list(_recasts.items()):          # extra presses for skills whose first press may have been lost
+        if not getattr(Key, name, '') or left <= 0:
+            _recasts.pop(name, None)
+        elif time.time() >= due:
+            if _stop_casting():
+                return
+            _recasts[name] = [time.time() + RECAST_AFTER, left - 1]
+            if _press_cooldown_skill(name, extra=True):
+                _log(f'pressed {name} again (in case the first press was lost)')
     ready = [k for k in tracker.get_available() if SKILL_COOLDOWNS.get(k, 0) > 0 and getattr(Key, k, '')]
     random.shuffle(ready)
     for name in ready[:COOLDOWNS_PER_PASS]:
         if _stop_casting():
             return
         tracker.record_used(name)           # claimed first, so SkillRotation does not cast it a second time
-        _throttle()
-        press(getattr(Key, name), SKILL_PRESS_COUNTS.get(name, 1), down_time=_hold(), up_time=_gap())
-        _log(f'cast {name}')
+        if _press_cooldown_skill(name):
+            _log(f'cast {name}')
+            if SKILL_COOLDOWNS.get(name, 0) >= RECAST_MIN_COOLDOWN:
+                _recasts[name] = [time.time() + RECAST_AFTER, RECAST_TRIES]
 
 
 def _attacker_chain():
@@ -669,6 +709,31 @@ def _rope_aim(target):
     return target[0] + side * ROPE_SIDE_STEP * ((n + 1) // 2), n
 
 
+LEVEL_TOL = 0.05              # within this of the rune's height counts as being on its platform
+
+
+def _line_up_for_vertical(target):
+    """Before a Rope Lift or a drop towards a rune: line up with it, or after a miss a little to the side."""
+    aim, tries = _rope_aim(target)
+    if tries == 0:
+        if abs(target[0] - config.player_pos[0]) > ROPE_ALIGN_TOL:
+            _walk_to_x(target[0])
+    else:
+        _log(f'missed the rune\'s platform - lining up to the side (try {tries})')
+        _nudge_x_inner(aim, 0.006, 6)
+
+
+def _note_level(target, moved):
+    """After a move up or down towards a rune: on its platform -> start over; went past its height (a lift
+    that ended above it, or a drop that fell below it, because the rune sits on the very edge) -> count a
+    miss, so the next lift or drop lines up a little further to the side."""
+    y, ty = config.player_pos[1], target[1]
+    if abs(y - ty) <= LEVEL_TOL:
+        _rope_try['n'] = 0
+    elif (moved == 'up' and y < ty - LEVEL_TOL) or (moved == 'down' and y > ty + LEVEL_TOL):
+        _rope_try['n'] += 1
+
+
 def step(direction, target):
     """
     Performs one movement step in the given DIRECTION towards TARGET.
@@ -876,6 +941,7 @@ class Adjust(Command):
                 if abs(d_x) > ADJUST_X_TOL:
                     _nudge_x(self.target[0])
             elif abs(d_y) > y_tol:
+                _line_up_for_vertical(self.target)
                 if d_y < 0:
                     y_before = config.player_pos[1]
                     _lift()                           # Rope Lift if the class has it, else a flash jump / teleport up
@@ -883,12 +949,14 @@ class Adjust(Command):
                     if y_before - config.player_pos[1] < 0.02:
                         _boost(up=True)               # backup
                         _settle(0.4, FLASH_UP_WAIT[1])
+                    _note_level(self.target, 'up')
                 else:
                     key_down('down')
                     time.sleep(0.05)
                     press(Key.JUMP, 3, down_time=0.1)
                     key_up('down')
-                    _settle(0.15, 1.2)
+                    _settle(0.3, 1.4)
+                    _note_level(self.target, 'down')
             counter -= 1
             toggle = not toggle
 
