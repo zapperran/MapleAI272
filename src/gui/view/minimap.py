@@ -38,10 +38,13 @@ class Minimap(LabelFrame):
                            self._map_shown[1] + (pos[1] - self._map_shown[1]) * 0.5)
         return self._map_shown
 
-    def display_minimap(self):
-        """Updates the Main page with the current minimap."""
+    def _decorate(self, img):
+        """Extra marks drawn under the player's dot (none here; the Edit page adds the selected point)."""
 
-        minimap = config.capture.minimap
+    def display_minimap(self, data=None):
+        """Updates the page with the current minimap (or with DATA, same layout, if given)."""
+
+        minimap = data or config.capture.minimap
         if not minimap:
             return
 
@@ -79,6 +82,8 @@ class Minimap(LabelFrame):
         for p in config.routine.sequence:
             if isinstance(p, Point):
                 cv2.circle(img, utils.convert_to_absolute(p.location, img), zone, zone_color, 1, cv2.LINE_AA)
+
+        self._decorate(img)
 
         # Display the current Layout
         if config.layout:

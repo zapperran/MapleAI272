@@ -9,40 +9,54 @@ from src.gui.edit.record import Record
 from src.gui.edit.routine import Routine
 from src.gui.view.live import Live
 from src.gui.interfaces import Tab, Frame, LabelFrame
+from src.gui import theme
 
 
 class Edit(Tab):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Edit', **kwargs)
 
-        # Left: a short Routine over the Editor.  Right: a big Minimap, with the live position and the
-        # recorded positions underneath it.
-        self.columnconfigure(0, weight=4, minsize=470)
-        self.columnconfigure(1, weight=5)
-        self.rowconfigure(0, weight=3, uniform='edit')
-        self.rowconfigure(1, weight=3, uniform='edit')
-        self.rowconfigure(2, weight=2, uniform='edit')
+        # Laid out like the View page: the minimap on top-left, with the routine and the editor under it;
+        # the position and the recorded positions in a column on the right.
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        body = tk.Frame(self, bg=theme.BG)
+        body.grid(row=0, column=0, sticky=tk.NSEW, padx=18, pady=(16, 16))
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=0)
+        body.rowconfigure(0, weight=1)
 
-        self.routine = Routine(self)
-        self.routine.grid(row=0, column=0, sticky=tk.NSEW, padx=10, pady=(10, 5))
+        left = tk.Frame(body, bg=theme.BG)
+        left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 12))
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(1, weight=1)
 
-        self.editor = Editor(self)
-        self.editor.grid(row=1, column=0, rowspan=2, sticky=tk.NSEW, padx=10, pady=(5, 10))
+        self.minimap = Minimap(left)
+        self.minimap.grid(row=0, column=0, sticky=tk.EW)
 
-        self.minimap = Minimap(self)
-        self.minimap.grid(row=0, column=1, rowspan=2, sticky=tk.NSEW, padx=10, pady=(10, 5))
+        lower = tk.Frame(left, bg=theme.BG)
+        lower.grid(row=1, column=0, sticky=tk.NSEW, pady=(12, 0))
+        lower.columnconfigure(0, weight=1, uniform='lower')
+        lower.columnconfigure(1, weight=1, uniform='lower')
+        lower.rowconfigure(0, weight=1)
+        self.routine = Routine(lower)
+        self.routine.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 6))
+        self.editor = Editor(lower)
+        self.editor.grid(row=0, column=1, sticky=tk.NSEW, padx=(6, 0))
 
-        bottom = Frame(self)
-        bottom.grid(row=2, column=1, sticky=tk.NSEW, padx=0, pady=(5, 10))
-        bottom.columnconfigure(0, weight=1, uniform='bottom')
-        bottom.columnconfigure(1, weight=1, uniform='bottom')
-        bottom.rowconfigure(0, weight=1)
+        right = tk.Frame(body, bg=theme.BG)
+        right.grid(row=0, column=1, sticky=tk.NSEW)
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=2, uniform='side')
+        right.rowconfigure(1, weight=3, uniform='side')
+        self.live = Live(right, rows=('Position', 'Heading to', 'Rune'), title='Position')
+        self.live.grid(row=0, column=0, sticky=tk.NSEW, pady=(0, 12))
+        self.record = Record(right)
+        self.record.grid(row=1, column=0, sticky=tk.NSEW)
 
-        self.live = Live(bottom, rows=('Position', 'Heading to', 'Rune'), title='Position')
-        self.live.grid(row=0, column=0, sticky=tk.NSEW, padx=10)
-
-        self.record = Record(bottom)
-        self.record.grid(row=0, column=1, sticky=tk.NSEW, padx=10)
+        # The panels look things up through their parent (e.g. self.parent.minimap), so that has to be this page
+        for part in (self.minimap, self.routine, self.editor, self.record):
+            part.parent = self
 
         self.after(300, self._tick)
 
