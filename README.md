@@ -1,15 +1,14 @@
 # MapleAI
 
-MapleAI is a Windows bot for MapleStory private servers. It reads the game screen, finds your character on the
-minimap, and plays by pressing keys, following a route of points that you set for each map. It began as a fork of
-[Auto Maple](https://github.com/tanjeffreyz02/auto-maple) and has been reworked a lot since.
+MapleAI is a Windows program that plays MapleStory on private servers. It reads the game screen, finds your
+character on the minimap, and plays by pressing keys, following a route of points that you set for each map.
 
-> It only presses keys and reads pixels; it never touches the game's memory. Whether a server allows bots is up to
-> that server. Use it at your own risk.
+> It only presses keys and reads pixels; it never touches the game's memory. Whether a server allows automation is
+> up to that server. Use it at your own risk.
 
 ## What it does
 
-- **Follows a route.** You place points on the minimap. At each point the bot fights, then heads for the next one.
+- **Follows a route.** You place points on the minimap. At each point MapleAI fights, then heads for the next one.
   The visiting order is shuffled each round, so it doesn't just ping-pong between the same two spots.
 - **Fights with chains.** A background loop presses your main attack skills back to back while you travel and fight,
   and your cooldown skills are cast as soon as they are ready. Key presses are throttled, with random hold and gap
@@ -39,13 +38,13 @@ minimap, and plays by pressing keys, following a route of points that you set fo
 ## Setting it up
 
 1. Install **Python 3.10** for Windows, then in this folder run `pip install -r requirements.txt`.
-2. Run `python setup.py` once. It puts a **MapleAI** shortcut on your desktop that starts the bot as administrator.
+2. Run `python setup.py` once. It puts a **MapleAI** shortcut on your desktop that starts MapleAI as administrator.
    Or run `python main.py` yourself from this folder in an administrator terminal.
 3. In MapleStory, make sure the minimap is showing in the top-left of the game and nothing covers it (this includes
    the MapleAI window). It also helps to hide damage numbers, so nothing covers the rune arrows.
 4. Pick your class under **Command Book** in the View tab. Then open **Settings > Skills** and give each skill you
    use the same key it has in the game. Skills with no key are never pressed. Set **Interact** to your NPC/Gather
-   key. The bot can't press Alt, so use a normal key for it.
+   key. MapleAI can't press Alt, so use a normal key for it.
 5. Place your points (see below). Press **Start** (or Insert), with the game window in front.
 
 ## Placing points
@@ -53,7 +52,7 @@ minimap, and plays by pressing keys, following a route of points that you set fo
 Move your character to a spot, press the **Record position** key (F7 by default) and a point is added at that
 spot. Use points on the platforms you want to hunt on, in a loop. Selecting a point in the Edit tab shows its
 details and lets you change them. The Minimap dropdown in the View tab is optional: if you pick a minimap picture
-from `assets/minimaps` and have no points, the bot builds a rough set of waypoints from it. Points you place
+from `assets/minimaps` and have no points, MapleAI builds a rough set of waypoints from it. Points you place
 yourself are always used first.
 
 ## Keeping it up to date
@@ -84,11 +83,9 @@ Things to know:
 - Windows only, and the game should be running in a normal window with a fixed size.
 - Rune solving is read from the screen, so anything drawn over the four arrows can make it fail. It saves a copy
   of those frames in `failed_detections` so you can look at them.
-- If a key press doesn't reach the game, start the bot as administrator.
+- If a key press doesn't reach the game, start MapleAI as administrator.
 
 ## Folders
 
-- `src/` the bot and window code. `assets/` pictures, sounds and fonts. `tools/` the book generator.
+- `src/` the program and window code. `assets/` pictures, sounds and fonts. `tools/` the book generator.
 - `resources/` command books, routines, layouts and saved keys. `.settings/` saved choices (not uploaded).
-
-Based on Auto Maple by tanjeffreyz02.
