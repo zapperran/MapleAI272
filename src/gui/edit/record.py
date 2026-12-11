@@ -1,4 +1,5 @@
 import tkinter as tk
+from src.common import prefs
 from src.routine.components import Point
 from src.gui.interfaces import LabelFrame
 
@@ -11,6 +12,12 @@ class Record(LabelFrame):
 
         self.entries = []
         self.display_var = tk.StringVar()
+
+        # When ticked, recording a position also adds it to the routine (the Components list).
+        self.add_var = tk.BooleanVar(value=bool(prefs.get('record_adds_point', True)))
+        tk.Checkbutton(self, text='Add recorded positions to the routine', variable=self.add_var,
+                       command=lambda: prefs.set('record_adds_point', bool(self.add_var.get()))) \
+            .pack(side=tk.BOTTOM, anchor='w', padx=5, pady=(0, 4))
 
         self.scroll = tk.Scrollbar(self)
         self.scroll.pack(side=tk.RIGHT, fill='y', pady=5)
@@ -28,6 +35,10 @@ class Record(LabelFrame):
         self.listbox.pack(side=tk.LEFT, expand=True, fill='both', padx=(5, 0), pady=5)
 
         self.scroll.config(command=self.listbox.yview)
+
+    def adds_points(self):
+        """Whether a recorded position should also be added to the routine."""
+        return bool(self.add_var.get())
 
     def add_entry(self, time, location):
         """

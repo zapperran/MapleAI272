@@ -2,7 +2,7 @@
 
 import tkinter as tk
 from tkinter import ttk
-from src.gui.interfaces import LabelFrame, Frame
+from src.gui.interfaces import LabelFrame
 from src.gui import theme
 from src.common.interfaces import Configurable
 

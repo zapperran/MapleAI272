@@ -365,15 +365,15 @@ class Capture:
                     if not self.ready:
                         self.ready = True
 
-                    # Periodic garbage collection every ~100 frames (~1.6s at 60fps) to help
-                    # free memory when system is under pressure (reduces "unable to alloc" errors).
+                    # Periodic garbage collection (every ~7s) to help free memory when the system is
+                    # under pressure. A full collection can pause for a moment, so it is not done often.
                     self._gc_counter += 1
-                    if self._gc_counter >= 100:
+                    if self._gc_counter >= 300:
                         gc.collect()
                         self._gc_counter = 0
 
-                    # ~60 fps to reduce mss allocation pressure (grab allocates internally).
-                    time.sleep(0.016)
+                    # ~40 fps: plenty to track the player, and half the screen-grab load of 60 fps.
+                    time.sleep(0.025)
 
     def get_minimap_from_frame(self, frame):
         """

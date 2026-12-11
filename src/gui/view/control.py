@@ -20,8 +20,12 @@ class Banner(tk.Frame):
         except Exception:
             pass
 
-        tk.Label(self, text='MapleAI', bg=theme.BG, fg=theme.RUBY_LIGHT,
-                 font=(theme.FONT, 15, 'bold')).grid(row=0, column=1, rowspan=2, sticky=tk.W)
+        self.title_img = theme.heading_image('MapleAI', 30, theme.RUBY_LIGHT, shadow='#2A0509')
+        if self.title_img:
+            tk.Label(self, image=self.title_img, bg=theme.BG).grid(row=0, column=1, rowspan=2, sticky=tk.W)
+        else:
+            tk.Label(self, text='MapleAI', bg=theme.BG, fg=theme.RUBY_LIGHT,
+                     font=(theme.FONT, 15, 'bold')).grid(row=0, column=1, rowspan=2, sticky=tk.W)
         right = tk.Frame(self, bg=theme.BG)
         right.grid(row=0, column=2, rowspan=2, sticky=tk.E)
         self.chip = theme.StatusChip(right, 'STOPPED', 'off', width=112)

@@ -5,7 +5,7 @@ import threading
 import winsound
 import keyboard as kb
 from src.common.interfaces import Configurable
-from src.common import config, utils
+from src.common import config, utils, settings
 from datetime import datetime
 
 
@@ -71,7 +71,7 @@ class Listener(Configurable):
                 return True
             now = time.time()
             if now - self.block_time > Listener.BLOCK_DELAY:
-                print(f"\n[!] Cannot use '{action}' while MapleAI is enabled")
+                print(f"\n[!] Cannot use '{action}' while Auto Maple is enabled")
                 self.block_time = now
         return False
 
@@ -116,4 +116,20 @@ class Listener(Configurable):
         now = datetime.now().strftime('%I:%M:%S %p')
         config.gui.edit.record.add_entry(now, pos)
         print(f'\n[~] Recorded position ({pos[0]}, {pos[1]}) at {now}')
+        if config.gui.edit.record.adds_points():
+            Listener._add_recorded_point(pos)
         time.sleep(0.6)
+
+    @staticmethod
+    def _add_recorded_point(pos):
+        """Adds the recorded position to the routine as a Point that fights with the skill rotation, so it
+        works at once without going to the Edit tab."""
+        from src.routine.components import Point, SkillRotation
+        if float(pos[0]) == 0 and float(pos[1]) == 0:
+            print('[!] Not added to the routine: the player was not detected (position 0.000, 0.000)')
+            return
+        point = Point(*pos)
+        point.commands = [SkillRotation(duration=settings.skill_rotation_duration)]
+        config.routine.auto_source = None          # these are the user's own points now: never rebuilt from the minimap
+        config.routine.append_component(point)
+        print(f'[~] Added to the routine as point {len(config.routine.sequence)}')

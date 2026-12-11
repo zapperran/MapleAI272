@@ -1,6 +1,5 @@
 """Keeps a copy of everything the bot prints, so the window can show it as an activity log."""
 
-import os
 import sys
 import threading
 import collections

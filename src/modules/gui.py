@@ -10,11 +10,8 @@ from src.gui import Menu, View, Edit, Settings, theme
 
 
 class GUI:
-    # Lower rate (10) reduces Tkinter canvas/itemconfig image leak over long runs (was 30)
-    DISPLAY_FRAME_RATE = 10
-    RESOLUTIONS = {
-        'DEFAULT': '1400x880',     # one size for every page, so the window never jumps between tabs
-    }
+    DISPLAY_FRAME_RATE = 15        # the minimap image is updated in place (no leak), so this can be higher
+    SIZE = (1400, 880)             # the starting size of every page; the window can be made bigger
 
     def __init__(self):
         config.gui = self
@@ -23,8 +20,12 @@ class GUI:
         self.root.title('MapleAI')
         icon = tk.PhotoImage(file='assets/icon.png')
         self.root.iconphoto(False, icon)
-        self.root.geometry(GUI.RESOLUTIONS['DEFAULT'])
-        self.root.resizable(False, False)
+        # Never taller or wider than the screen, but never below what the layout needs.
+        width = min(GUI.SIZE[0], self.root.winfo_screenwidth() - 20)
+        height = min(GUI.SIZE[1], self.root.winfo_screenheight() - 80)
+        self.root.geometry(f'{width}x{height}')
+        self.root.minsize(width, height)
+        self.root.resizable(True, True)       # lets the maximize button work (the layout stretches to fit)
         theme.apply_theme(self.root)
         self.root.configure(bg=theme.BG)
 
@@ -120,25 +121,16 @@ class GUI:
         self.edit.editor.reset()
 
     def _resize_window(self, e):
-        """Callback to resize entire Tkinter window every time a new Page is selected."""
+        """Every page shares one window size now, so a tab change only needs to refocus and relight."""
 
         nav = e.widget
-        curr_id = nav.select()
-        nav.nametowidget(curr_id).focus()      # Focus the current Tab
-        page = nav.tab(curr_id, 'text')
+        nav.nametowidget(nav.select()).focus()      # Focus the current Tab
         self.tabs.refresh()
-        if self.root.state() != 'zoomed':
-            if page in GUI.RESOLUTIONS:
-                self.root.geometry(GUI.RESOLUTIONS[page])
-            else:
-                self.root.geometry(GUI.RESOLUTIONS['DEFAULT'])
 
     def start(self):
         """Starts the GUI as well as any scheduled functions."""
 
-        display_thread = threading.Thread(target=self._display_minimap)
-        display_thread.daemon = True
-        display_thread.start()
+        self.root.after(300, self._tick_minimap)
 
         layout_thread = threading.Thread(target=self._save_layout)
         layout_thread.daemon = True
@@ -146,11 +138,17 @@ class GUI:
 
         self.root.mainloop()
 
-    def _display_minimap(self):
-        delay = 1 / GUI.DISPLAY_FRAME_RATE
-        while True:
-            self.view.minimap.display_minimap()
-            time.sleep(delay)
+    def _tick_minimap(self):
+        """Draws the minimap on the window's own thread (Tk is not meant to be driven from another one).
+        It skips the work while another page is showing."""
+        started = time.perf_counter()
+        try:
+            if self.view.minimap.canvas.winfo_ismapped():
+                self.view.minimap.display_minimap()
+        except Exception:
+            pass
+        wait = int(1000 / GUI.DISPLAY_FRAME_RATE - (time.perf_counter() - started) * 1000)
+        self.root.after(max(1, wait), self._tick_minimap)
 
     def _save_layout(self):
         """Periodically saves the current Layout object."""

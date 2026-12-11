@@ -5,11 +5,12 @@ drawn with Pillow at 2x size and scaled down, which keeps the edges smooth. Only
 are drawn as buttons (see CrystalButton); labels and status lights are flat.
 """
 
+import os
 import sys
 import tkinter as tk
 from tkinter import ttk, font as tkfont
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 # ---- palette -------------------------------------------------------------------------------------
 BG = '#000000'            # window background
@@ -46,6 +47,44 @@ TITLE_REDS = [
 ]
 TITLE_BY_NAME = {'Minimap': 0, 'Setup': 1, 'Live': 2, 'Attack speed': 3, 'Activity log': 4,
                  'Controls': 0, 'Keybindings': 1, 'Pets': 3, 'Item Buffs': 2}
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HEADING_FONT_FILE = os.path.join(ROOT, 'assets', 'fonts', 'BubblegumSans-Regular.ttf')
+_pil_fonts = {}
+
+
+def _heading_font(px):
+    if px not in _pil_fonts:
+        try:
+            _pil_fonts[px] = ImageFont.truetype(HEADING_FONT_FILE, px)
+        except Exception:                       # font file missing: callers fall back to the normal font
+            _pil_fonts[px] = None
+    return _pil_fonts[px]
+
+
+def heading_image(text, size, fill, shadow=None):
+    """TEXT drawn in Bubblegum Sans as a Tk image (None if the font file is not there).
+
+    The letters are drawn with PIL, not Tk, so the font needs no installing and looks the same everywhere."""
+    key = ('h', text, size, fill, shadow)
+    if key in _images:
+        return _images[key]
+    ss = 4
+    font = _heading_font(size * ss)
+    if font is None:
+        return None
+    left, top, right, bottom = font.getbbox(text)
+    pad = 2 * ss
+    w, h = right - left + 2 * pad, bottom - top + 2 * pad
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    if shadow:
+        draw.text((pad - left + ss, pad - top + ss), text, font=font, fill=_rgb(shadow) + (255,))
+    draw.text((pad - left, pad - top), text, font=font, fill=_rgb(fill) + (255,))
+    photo = ImageTk.PhotoImage(img.resize((max(1, w // ss), max(1, h // ss)), Image.LANCZOS))
+    _images[key] = photo
+    return photo
 
 
 def _rgb(hex_color):
@@ -341,15 +380,20 @@ class PillLabel(tk.Canvas):
     """The glass title bubble of a panel. A label, not a button."""
 
     def __init__(self, parent, text, index=None, **kwargs):
-        font = bold_font(10)
-        w, h = font.measure(text) + 54, 26
         if index is None:
             index = TITLE_BY_NAME.get(text, 0)
         top, bottom, rim = TITLE_REDS[index % len(TITLE_REDS)]
+        label = heading_image(text, 16, '#FFF1EE', shadow=darken(bottom, 0.5))       # Bubblegum Sans
+        font = bold_font(10)
+        w, h = (label.width() if label else font.measure(text)) + 54, 28
         super().__init__(parent, width=w, height=h + 3, bg=bg_of(parent), bd=0, highlightthickness=0, **kwargs)
+        self._label = label                                   # keep a reference so Tk does not drop it
         self.create_image(0, 0, image=crystal_image(w, h + 3, top, bottom, rim, radius=h / 2), anchor='nw')
-        self.create_text(w / 2, h / 2 + 1, text=text, font=font, fill=darken(bottom, 0.5))
-        self.create_text(w / 2, h / 2, text=text, font=font, fill='#FFF1EE')
+        if label:
+            self.create_image(w / 2, h / 2 + 1, image=label)
+        else:
+            self.create_text(w / 2, h / 2 + 1, text=text, font=font, fill=darken(bottom, 0.5))
+            self.create_text(w / 2, h / 2, text=text, font=font, fill='#FFF1EE')
 
 
 class StatusChip(tk.Canvas):

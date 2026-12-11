@@ -1,7 +1,7 @@
 import tkinter as tk
 from src.gui.interfaces import LabelFrame
 from src.gui import theme
-from src.common import config, utils
+from src.common import utils
 
 
 class Status(LabelFrame):

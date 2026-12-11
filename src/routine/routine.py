@@ -181,35 +181,30 @@ class Routine:
 
     @utils.run_if_enabled
     def step(self):
-        """Increments config.seq_index and wraps back to 0 at the end of config.sequence."""
-        # Pick the next waypoint: cheap to reach from where the character is now (going up or down costs
-        # more than walking), but points that have not been visited for a while get a bonus so every
-        # area is covered. The stock code picked a random waypoint, which sent the character across the
-        # whole map for no reason.
-        n = len(self.sequence)
-        if n <= 1:
-            self.index = 0
+        """Picks the next waypoint.
+
+        The waypoints are visited in rounds: each one once per round, in a random order that prefers nearby
+        ones (going up or down counts for more than walking). A waypoint that was visited leaves the round
+        until every other one has been visited, so the character cannot keep bouncing between the same two
+        zones. When the round is over, a new one starts."""
+        places = [i for i, p in enumerate(self.sequence) if getattr(p, 'location', None) is not None]
+        if len(places) <= 1:
+            self.index = places[0] if places else 0
             return
-        if not hasattr(self, '_tick'):
-            self._tick = 0
-            self._last_visit = {}
-        self._tick += 1
-        self._last_visit[self.index] = self._tick
+        key = tuple(self.sequence[i].location for i in places)
+        if getattr(self, '_round_key', None) != key:              # a different routine: start over
+            self._round_key = key
+            self._round = set(places)
+        self._round.discard(self.index)
+        if not self._round:                                        # everything was visited: next round
+            self._round = {i for i in places if i != self.index}
+        left = sorted(self._round)
         px, py = config.player_pos
-        scored = []
-        for i, p in enumerate(self.sequence):
-            loc = getattr(p, 'location', None)
-            if i == self.index or loc is None:
-                continue
-            cost = abs(loc[0] - px) + 2.5 * abs(loc[1] - py)
-            age = min(12, self._tick - self._last_visit.get(i, 0))
-            scored.append((cost - 0.09 * age, i))
-        if not scored:
-            self.index = random.randint(0, n - 1)
-            return
-        scored.sort()
-        best = [i for _, i in scored[:2]]
-        self.index = random.choices(best, weights=[0.7, 0.3][:len(best)])[0]
+        weights = []
+        for i in left:
+            x, y = self.sequence[i].location
+            weights.append(1.0 / (abs(x - px) + 2.5 * abs(y - py) + 0.5))
+        self.index = random.choices(left, weights=weights)[0]
 
     def save(self, file_path):
         """Encodes and saves the current Routine at location PATH."""

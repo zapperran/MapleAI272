@@ -2,7 +2,6 @@
 
 import tkinter as tk
 import keyboard as kb
-from tkinter import ttk
 from src.common import utils
 from src.common.interfaces import Configurable
 from src.gui import theme
