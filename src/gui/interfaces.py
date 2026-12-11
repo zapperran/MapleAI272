@@ -18,7 +18,7 @@ class LabelFrame(theme.Card):
     """A smoked-glass panel with a ruby title bubble."""
 
     def __init__(self, parent, name, **kwargs):
-        super().__init__(parent, name, **kwargs)
+        super().__init__(parent, theme.title_case(name), **kwargs)
         self.parent = parent
 
 

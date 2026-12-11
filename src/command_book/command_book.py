@@ -125,3 +125,13 @@ class CommandBook(Configurable):
     def _set_keybinds(self):
         for k, v in self.config.items():
             setattr(self.module.Key, k, v)
+        self.apply_skills()
+
+    def apply_skills(self):
+        """Applies the skills saved in the Settings tab (keys, cooldowns, which skills chain) to the command
+        book, on top of its default key bindings."""
+        try:
+            from src.common import skills
+            skills.apply_saved(self.name, self.module)
+        except Exception as e:
+            print(f' !  Could not apply the saved skills ({e}); using the command book defaults')

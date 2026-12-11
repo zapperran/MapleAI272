@@ -14,7 +14,7 @@ class Minimap(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Minimap', **kwargs)
 
-        self.WIDTH = 920
+        self.WIDTH = 820
         self.HEIGHT = 330
         self.canvas = tk.Canvas(self, bg=theme.CARD,
                                 width=self.WIDTH, height=self.HEIGHT,

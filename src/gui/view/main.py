@@ -41,7 +41,7 @@ class View(Tab):
         right = tk.Frame(body, bg=theme.BG)
         right.grid(row=0, column=1, sticky=tk.NSEW)
         right.grid_columnconfigure(0, weight=1)
-        for row, weight in enumerate((3, 7, 2)):
+        for row, weight in enumerate((3, 6, 3)):
             right.grid_rowconfigure(row, weight=weight, uniform='side')
         self.status = Status(right)
         self.status.grid(row=0, column=0, sticky=tk.NSEW, pady=(0, 12))

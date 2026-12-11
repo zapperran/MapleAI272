@@ -1,4 +1,5 @@
 import tkinter as tk
+from tkinter import ttk
 from src.gui.interfaces import LabelFrame
 from src.gui import theme
 from src.common import config
@@ -22,6 +23,10 @@ class Combat(LabelFrame):
             self.buttons[name] = b
         self.caption = tk.Label(self, text='', bg=theme.CARD, fg=theme.MUTED, font=theme.bold_font(8))
         self.caption.pack(side=tk.TOP, pady=(0, 2))
+        self.chain = tk.BooleanVar(value=True)
+        self.chain_box = ttk.Checkbutton(self, text='Chain skills while moving', variable=self.chain,
+                                         command=self.toggle_chain)
+        self.chain_box.pack(side=tk.TOP, pady=(4, 2))
         self._shown = None
 
     @staticmethod
@@ -35,13 +40,22 @@ class Combat(LabelFrame):
             module.apply_speed(name)
             self.refresh(force=True)
 
+    def toggle_chain(self):
+        module = self._module()
+        if module is not None and hasattr(module, 'set_chain_while_moving'):
+            module.set_chain_while_moving(self.chain.get())
+        self.refresh(force=True)
+
     def refresh(self, force=False):
         module = self._module()
         supported = module is not None and hasattr(module, 'apply_speed')
         current = getattr(module, 'SPEED_NAME', None) if supported else None
-        if not force and current == self._shown:
+        chain = getattr(module, 'CHAIN_WHILE_MOVING', True)
+        if not force and (current, chain) == self._shown:
             return
-        self._shown = current
+        self._shown = (current, chain)
+        self.chain.set(bool(chain))
+        self.chain_box.configure(state='normal' if hasattr(module, 'set_chain_while_moving') else 'disabled')
         for name, b in self.buttons.items():
             b.configure(kind='primary' if name == current else 'soft',
                         state='normal' if supported else 'disabled')

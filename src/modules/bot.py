@@ -53,6 +53,7 @@ class Bot(Configurable):
             print("[~] Interact key changed from 'y' to 'j'")
 
         self.rune_active = False
+        self.rune_claiming = False          # True while the bot is on its way to / working on a rune
         self.rune_pos = (0, 0)
         self.rune_closest_pos = (0, 0)      # Location of the Point closest to rune
         self.submodules = []
@@ -287,6 +288,15 @@ class Bot(Configurable):
 
     @utils.run_if_enabled
     def _solve_rune(self):
+        """Claims the rune. While this runs, the 'a rune appeared: stop what you are doing' interrupt is off,
+        so the movement used to reach and line up with the rune is not cut short."""
+        self.rune_claiming = True
+        try:
+            self._claim_rune()
+        finally:
+            self.rune_claiming = False
+
+    def _claim_rune(self):
         """
         Moves to the position of the rune and solves the arrow-key puzzle.
         Reads the arrows locally from the screen (src/detection/local_solver.py).

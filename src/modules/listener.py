@@ -5,7 +5,7 @@ import threading
 import winsound
 import keyboard as kb
 from src.common.interfaces import Configurable
-from src.common import config, utils, settings
+from src.common import config, utils, settings, sounds
 from datetime import datetime
 
 
@@ -87,10 +87,14 @@ class Listener(Configurable):
         config.enabled = not config.enabled
         utils.print_state()
 
+        # Start and stop have their own sounds (assets/alerts/start.wav and stop.wav). They play in the
+        # background; if they can't play, fall back to the old beeps.
         if config.enabled:
-            winsound.Beep(784, 333)     # G5
+            if not sounds.play('start'):
+                winsound.Beep(784, 333)     # G5
         else:
-            winsound.Beep(523, 333)     # C5
+            if not sounds.play('stop'):
+                winsound.Beep(523, 333)     # C5
         time.sleep(0.267)
 
     @staticmethod

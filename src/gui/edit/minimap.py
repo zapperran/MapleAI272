@@ -17,25 +17,61 @@ class Minimap(LabelFrame):
                                 borderwidth=0, highlightthickness=0)
         self.canvas.pack(expand=True, fill='both', padx=5, pady=5)
         self.container = None
+        self._location = None           # the Point shown on the minimap (None = just the minimap)
+        self._size = None
+
+        # The picture follows the size of the card, and is refreshed from the live minimap while this
+        # page is showing (so it is never a stale or cut-off frame).
+        self.canvas.bind('<Configure>', self._resized)
+        self.after(500, self._tick)
 
         self.draw_default()
+
+    def _source(self):
+        """The newest minimap picture (RGB): the live one the bot is reading, else the first sample."""
+        live = getattr(config.capture, 'minimap', None)
+        if live and live.get('minimap') is not None and live['minimap'].size:
+            return cv2.cvtColor(live['minimap'], cv2.COLOR_BGR2RGB)
+        if config.capture.minimap_sample is not None:
+            return cv2.cvtColor(config.capture.minimap_sample, cv2.COLOR_BGR2RGB)
+        return None
+
+    def _resized(self, event):
+        if event.width > 20 and event.height > 20 and (event.width, event.height) != self._size:
+            self._size = (event.width, event.height)
+            self.WIDTH, self.HEIGHT = event.width, event.height
+            self.container = None           # the picture is centred again for the new size
+            self.canvas.delete('all')
+            self._show()
+
+    def _tick(self):
+        try:
+            if self.winfo_ismapped():
+                self._show()
+        except Exception:
+            pass
+        self.after(500, self._tick)
+
+    def _show(self):
+        minimap = self._source()
+        if minimap is None:
+            return
+        img = self.resize_to_fit(minimap)
+        if self._location is not None:
+            utils.draw_location(img, self._location, (0, 255, 0))
+        self.draw(img)
 
     def draw_point(self, location):
         """Draws a circle representing a Point centered at LOCATION."""
 
-        if config.capture.minimap_sample is not None:
-            minimap = cv2.cvtColor(config.capture.minimap_sample, cv2.COLOR_BGR2RGB)
-            img = self.resize_to_fit(minimap)
-            utils.draw_location(img, location, (0, 255, 0))
-            self.draw(img)
+        self._location = location
+        self._show()
 
     def draw_default(self):
         """Displays just the minimap sample without any markings."""
 
-        if config.capture.minimap_sample is not None:
-            minimap = cv2.cvtColor(config.capture.minimap_sample, cv2.COLOR_BGR2RGB)
-            img = self.resize_to_fit(minimap)
-            self.draw(img)
+        self._location = None
+        self._show()
 
     def redraw(self):
         """Re-draws the current point if it exists, otherwise resets to the default state."""
@@ -76,4 +112,5 @@ class Minimap(LabelFrame):
                                                       image=img, anchor=tk.CENTER)
         else:
             self.canvas.itemconfig(self.container, image=img)
+            self.canvas.coords(self.container, self.WIDTH // 2, self.HEIGHT // 2)
         self._img = img                 # Prevent garbage collection

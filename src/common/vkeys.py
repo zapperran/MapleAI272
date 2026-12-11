@@ -181,6 +181,8 @@ def key_down(key):
     :return:        None
     """
 
+    if not key:             # a key that was cleared in the Settings tab: do nothing
+        return
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
@@ -197,6 +199,8 @@ def key_up(key):
     :return:        None
     """
 
+    if not key:
+        return
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
@@ -216,6 +220,8 @@ def press(key, n, down_time=0.05, up_time=0.1):
     :return:            None
     """
 
+    if not key:
+        return
     for _ in range(n):
         key_down(key)
         time.sleep(down_time * (0.8 + 0.4 * random()))

@@ -1,50 +1,44 @@
-"""Displays MapleAI's current settings and allows the user to edit them.
-
-Two columns of equal width. Every row inside a panel is built the same way (name on the left, the
-control on the right), so the panels line up with each other."""
+"""Displays MapleAI's current settings and allows the user to edit them."""
 
 import tkinter as tk
-from src.gui.interfaces import KeyBindings
 from src.gui.settings.pets import Pets
 from src.gui.settings.item_buffs import ItemBuffs
+from src.gui.settings.bindings import Controls
+from src.gui.settings.skills import Skills, Frequent, SkillsModel
 from src.gui.interfaces import Tab, Frame
-from src.gui import theme
-from src.common import config
 
 
 class Settings(Tab):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Settings', **kwargs)
+        self.model = SkillsModel()
 
-        self.grid_columnconfigure(0, weight=1, uniform='settings')
-        self.grid_columnconfigure(1, weight=1, uniform='settings')
-        self.grid_rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=11, uniform='s')
+        self.columnconfigure(1, weight=10, uniform='s')
+        self.rowconfigure(0, weight=1)
 
-        self.column1 = Frame(self, bg=theme.BG)
-        self.column1.grid(row=0, column=0, sticky=tk.NSEW, padx=(18, 9), pady=(12, 16))
-        self.column2 = Frame(self, bg=theme.BG)
-        self.column2.grid(row=0, column=1, sticky=tk.NSEW, padx=(9, 18), pady=(12, 16))
-        for column in (self.column1, self.column2):
-            column.grid_columnconfigure(0, weight=1)
+        self.skills = Skills(self, self.model)
+        self.skills.grid(row=0, column=0, sticky='nsew', padx=(12, 6), pady=12)
 
-        # left column: MapleAI controls, in-game keys, item buffs (the last panel takes the spare height)
-        self.controls = KeyBindings(self.column1, 'MapleAI Controls', config.listener)
-        self.controls.grid(row=0, column=0, sticky=tk.EW)
-        self.common_bindings = KeyBindings(self.column1, 'In-game Keybindings', config.bot)
-        self.common_bindings.grid(row=1, column=0, sticky=tk.EW, pady=(12, 0))
-        self.column1.grid_rowconfigure(2, weight=1)
-        self.item_buffs = ItemBuffs(self.column1)
-        self.item_buffs.grid(row=2, column=0, sticky=tk.NSEW, pady=(12, 0))
+        right = Frame(self)
+        right.grid(row=0, column=1, sticky='nsew', padx=(6, 12), pady=12)
+        right.columnconfigure((0, 1), weight=1, uniform='r')
+        right.rowconfigure(0, weight=2)
+        right.rowconfigure(1, weight=3)
+        right.rowconfigure(2, weight=3)
 
-        # right column: pets, then the command book's keys (that panel takes the spare height)
-        self.pets = Pets(self.column2)
-        self.pets.grid(row=0, column=0, sticky=tk.EW)
-        self.column2.grid_rowconfigure(1, weight=1)
-        self.class_bindings = KeyBindings(self.column2, 'No Command Book Selected', None)
-        self.class_bindings.grid(row=1, column=0, sticky=tk.NSEW, pady=(12, 0))
+        self.controls = Controls(right)
+        self.controls.grid(row=0, column=0, columnspan=2, sticky='nsew', pady=(0, 10))
+        self.item_buffs = ItemBuffs(right)
+        self.item_buffs.grid(row=1, column=0, columnspan=2, sticky='nsew', pady=(0, 10))
+        self.pets = Pets(right)
+        self.pets.grid(row=2, column=0, sticky='nsew', padx=(0, 5))
+        self.frequent = Frequent(right, self.model)
+        self.frequent.grid(row=2, column=1, sticky='nsew', padx=(5, 0))
+        self.update_class_bindings()
 
     def update_class_bindings(self):
-        self.class_bindings.destroy()
-        class_name = config.bot.command_book.name.replace('_', ' ').title()
-        self.class_bindings = KeyBindings(self.column2, f'{class_name} Keybindings', config.bot.command_book)
-        self.class_bindings.grid(row=1, column=0, sticky=tk.NSEW, pady=(12, 0))
+        """Called when a command book is loaded: shows that book's skills."""
+        self.model.reload()
+        self.skills.refresh()
+        self.frequent.refresh()

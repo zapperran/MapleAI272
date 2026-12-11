@@ -1,34 +1,38 @@
 import tkinter as tk
+from tkinter import ttk
 from src.gui.interfaces import LabelFrame, Frame
-from src.gui import theme
+from src.gui.settings.bindings import binding_box, label
 from src.common.interfaces import Configurable
+from src.common import config
 
 
 class Pets(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Pets', **kwargs)
+        self.add_info('Feeds your pets by pressing the Feed key. All pets together are fed about every 20 '
+                      'minutes. Clear the key with the x if you do not want a key pressed.')
 
         self.pet_settings = PetSettings('pets')
         self.auto_feed = tk.BooleanVar(value=self.pet_settings.get('Auto-feed'))
         self.num_pets = tk.IntVar(value=self.pet_settings.get('Num pets'))
 
-        self.grid_columnconfigure(0, weight=1)
-        small = theme.bold_font(9)
+        body = Frame(self)
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure((0, 1, 2), weight=1)
 
-        tk.Label(self, text='Auto-feed', font=small, fg=theme.MUTED, anchor='w') \
-            .grid(row=0, column=0, sticky=tk.W, padx=(2, 10), pady=4)
-        check = tk.Checkbutton(self, variable=self.auto_feed, text='On', command=self._on_change,
-                               font=small)
-        check.grid(row=0, column=1, sticky=tk.E, pady=4)
+        ttk.Checkbutton(body, text='Auto-feed', variable=self.auto_feed, command=self._on_change
+                        ).grid(row=0, column=0, columnspan=2, sticky='w', padx=6)
 
-        tk.Label(self, text='Number of pets to feed', font=small, fg=theme.MUTED, anchor='w') \
-            .grid(row=1, column=0, sticky=tk.W, padx=(2, 10), pady=4)
-        radio_group = Frame(self)
-        radio_group.grid(row=1, column=1, sticky=tk.E, pady=4)
+        label(body, 'Pets to feed').grid(row=1, column=0, sticky='w', padx=6)
+        radios = Frame(body)
+        radios.grid(row=1, column=1, sticky='e', padx=6)
         for i in range(1, 4):
-            radio = tk.Radiobutton(radio_group, text=str(i), variable=self.num_pets, value=i,
-                                   command=self._on_change, font=small)
-            radio.pack(side=tk.LEFT, padx=(8, 0))
+            ttk.Radiobutton(radios, text=str(i), variable=self.num_pets, value=i,
+                            command=self._on_change).pack(side=tk.LEFT, padx=(0, 10))
+
+        label(body, 'Feed key').grid(row=2, column=0, sticky='w', padx=6)
+        binding_box(body, config.bot, 'Feed pet', clearable=True).grid(row=2, column=1, sticky='e', padx=6)
 
     def _on_change(self):
         self.pet_settings.set('Auto-feed', self.auto_feed.get())

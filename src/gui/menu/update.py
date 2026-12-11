@@ -70,6 +70,20 @@ def status(repo):
     return info
 
 
+def regenerate_books(root):
+    """Rewrites the generated class books (resources/command_books) from tools/, so books follow the repo. A book
+    that is not marked as generated (a community or hand-written one) is never touched."""
+    script = os.path.join(root, 'tools', 'make_books.py')
+    if not os.path.isfile(script):
+        return ''
+    try:
+        import runpy
+        runpy.run_path(script, run_name='make_books_from_update')['main']()
+        return ' Class books regenerated.'
+    except Exception as e:                                    # never let this break an update
+        return " (Couldn't regenerate the class books: %s)" % e
+
+
 def update(repo):
     """Download GitHub's newer changes and put the user's own edits back on top."""
     _fetch(repo)
@@ -86,14 +100,16 @@ def update(repo):
         raise RuntimeError("Couldn't merge GitHub's changes with yours automatically, so nothing was changed.\n"
                            "Use Rebuild to take GitHub's version (this erases your edits), or push your "
                            "changes first.\n\n" + str(e.stderr or e).strip()[-400:])
-    return 'Updated (%d new change%s from GitHub). Restart MapleAI to use them.' % (behind, '' if behind == 1 else 's')
+    note = regenerate_books(repo.working_tree_dir)
+    return 'Updated (%d new change%s from GitHub).%s Restart MapleAI to use them.' % (
+        behind, '' if behind == 1 else 's', note)
 
 
 def rebuild(repo):
     """Make every tracked file identical to GitHub. Untracked files (logs, screenshots) are left alone."""
     _fetch(repo)
     repo.git.reset('--hard', '%s/%s' % (REMOTE, BRANCH))
-    return 'Rebuilt: this folder now matches GitHub. Restart MapleAI to use it.'
+    return 'Rebuilt: this folder now matches GitHub.%s Restart MapleAI to use it.' % regenerate_books(repo.working_tree_dir)
 
 
 def _ensure_ignored(root):

@@ -7,6 +7,14 @@ from src.common import config, settings, utils
 from src.common.vkeys import key_down, key_up, press
 
 
+def rune_interrupt():
+    """True from the moment a rune is spotted until the bot starts claiming it. Whatever the bot is
+    doing meanwhile (travelling to a waypoint, fighting) stops at once, so it can go straight to the
+    rune. While it is claiming the rune this is False, so the movement used for that still works."""
+    b = getattr(config, 'bot', None)
+    return bool(b is not None and getattr(b, 'rune_active', False) and not getattr(b, 'rune_claiming', False))
+
+
 #################################
 #       Routine Components      #
 #################################
@@ -81,13 +89,19 @@ class Point(Component):
         if self.counter == 0:
             move = config.bot.command_book['move']
             move(*self.location).execute()
-            if self.adjust:
+            if rune_interrupt():
+                pass                    # a rune appeared: skip the rest of this point and go to the rune
+            elif self.adjust:
                 adjust = config.bot.command_book['adjust']      # TODO: adjust using step('up')?
                 adjust(*self.location).execute()
-            if settings.skill_rotation_mode:
+            if rune_interrupt():
+                pass
+            elif settings.skill_rotation_mode:
                 SkillRotation(duration=settings.skill_rotation_duration).execute()
             else:
                 for command in self.commands:
+                    if rune_interrupt():
+                        break
                     command.execute()
         self._increment_counter()
 
@@ -235,6 +249,8 @@ def _try_skill_during_move():
     If the current command book has SKILL_COOLDOWNS, use one random off-cooldown skill.
     Uses the same CooldownTracker as SkillRotation so cooldowns stay in sync.
     """
+    if getattr(config.bot, 'rune_active', False):       # a rune is up: no attacking at all until it is solved
+        return
     from src.routine.cooldown_tracker import CooldownTracker
     module = getattr(config.bot.command_book, 'module', None) if getattr(config.bot, 'command_book', None) else None
     cooldowns = getattr(module, 'SKILL_COOLDOWNS', None) if module else None
@@ -281,14 +297,23 @@ class Move(Command):
         self.prev_direction = new
 
     def main(self):
+        config.moving = True            # lets the command book know the bot is travelling (see "Chain while moving")
+        try:
+            self._move()
+        finally:
+            config.moving = False
+
+    def _move(self):
         counter = self.max_steps
         path = config.layout.shortest_path(config.player_pos, self.target)
         for i, point in enumerate(path):
+            if rune_interrupt():
+                break
             toggle = True
             self.prev_direction = ''
             local_error = utils.distance(config.player_pos, point)
             global_error = utils.distance(config.player_pos, self.target)
-            while config.enabled and counter > 0 and \
+            while config.enabled and counter > 0 and not rune_interrupt() and \
                     local_error > settings.move_tolerance and \
                     global_error > settings.move_tolerance:
                 if toggle:
@@ -462,7 +487,7 @@ class SkillRotation(Command):
         key_down(direction)
         key_down(main_key)
         end_hold = time.time() + duration
-        while config.enabled and time.time() < end_hold:
+        while config.enabled and time.time() < end_hold and not rune_interrupt():
             time.sleep(0.05)
         key_up(main_key)
         key_up(direction)
@@ -485,16 +510,16 @@ class SkillRotation(Command):
         # Skills with cd > 0 for rotation
         skill_ids = [k for k, cd in cooldowns.items() if cd > 0]
         end = time.time() + self.duration
-        while config.enabled and time.time() < end:
+        while config.enabled and time.time() < end and not rune_interrupt():
             remaining = end - time.time()
             self._main_attack_phase(main_key, max_sec=min(5.0, max(0.2, remaining)))
-            if not config.enabled or time.time() >= end:
+            if not config.enabled or time.time() >= end or rune_interrupt():
                 break
             available = [k for k in tracker.get_available() if k in skill_ids]
-            while config.enabled and time.time() < end and not available:
+            while config.enabled and time.time() < end and not available and not rune_interrupt():
                 self._main_attack_phase(main_key, max_sec=0.3)
                 available = [k for k in tracker.get_available() if k in skill_ids]
-            if not config.enabled or time.time() >= end:
+            if not config.enabled or time.time() >= end or rune_interrupt():
                 break
             if available:
                 skill_id = random.choice(available)

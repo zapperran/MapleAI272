@@ -7,7 +7,6 @@ from src.routine.components import Point, Command
 from src.gui.edit.minimap import Minimap
 from src.gui.edit.record import Record
 from src.gui.edit.routine import Routine
-from src.gui.edit.status import Status
 from src.gui.interfaces import Tab, Frame, LabelFrame
 
 
@@ -15,30 +14,33 @@ class Edit(Tab):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Edit', **kwargs)
 
-        self.columnconfigure(0, weight=1)
-        self.columnconfigure(4, weight=1)
-
-        self.record = Record(self)
-        self.record.grid(row=2, column=3, sticky=tk.NSEW, padx=10, pady=10)
+        # Fill the window: the Routine and Editor columns share the left, the minimap column is the widest
+        self.columnconfigure(0, weight=0)
+        self.columnconfigure(1, weight=3)
+        self.columnconfigure(2, weight=2)
+        self.columnconfigure(3, weight=5)
+        self.columnconfigure(4, weight=0)
+        self.rowconfigure(0, weight=3)
+        self.rowconfigure(1, weight=2)
 
         self.minimap = Minimap(self)
         self.minimap.grid(row=0, column=3, sticky=tk.NSEW, padx=10, pady=10)
 
-        self.status = Status(self)
-        self.status.grid(row=1, column=3, sticky=tk.NSEW, padx=10, pady=10)
+        self.record = Record(self)
+        self.record.grid(row=1, column=3, sticky=tk.NSEW, padx=10, pady=10)
 
         self.routine = Routine(self)
-        self.routine.grid(row=0, column=1, rowspan=3, sticky=tk.NSEW, padx=10, pady=10)
+        self.routine.grid(row=0, column=1, rowspan=2, sticky=tk.NSEW, padx=10, pady=10)
 
         self.editor = Editor(self)
-        self.editor.grid(row=0, column=2, rowspan=3, sticky=tk.NSEW, padx=10, pady=10)
+        self.editor.grid(row=0, column=2, rowspan=2, sticky=tk.NSEW, padx=10, pady=10)
 
 
 class Editor(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Editor', **kwargs)
 
-        self.columnconfigure(0, minsize=350)
+        self.columnconfigure(0, weight=1, minsize=300)
 
         self.vars = {}
         self.contents = None

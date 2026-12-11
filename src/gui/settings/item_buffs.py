@@ -2,8 +2,9 @@
 
 import tkinter as tk
 from tkinter import ttk
-from src.gui.interfaces import LabelFrame
-from src.gui import theme
+from src.gui.interfaces import LabelFrame, Frame
+from src.gui.settings.bindings import binding_box, label
+from src.common import config
 from src.common.interfaces import Configurable
 
 
@@ -49,7 +50,9 @@ def _seconds_to_label(seconds, options):
 
 class ItemBuffs(LabelFrame):
     def __init__(self, parent, **kwargs):
-        super().__init__(parent, 'Item Buffs', **kwargs)
+        super().__init__(parent, 'Item buffs', **kwargs)
+        self.add_info('The key for each item and how often to use it. Never means it is not used. A key you '
+                      'clear with the x is never pressed.')
 
         self.settings = ItemBuffSettings('item_buffs')
 
@@ -57,29 +60,25 @@ class ItemBuffs(LabelFrame):
         self.familiar_var = tk.StringVar(value=_seconds_to_label(
             self.settings.get('Familiar pot'), FAMILIAR_OPTIONS))
 
-        self.grid_columnconfigure(0, weight=1)
-        small = theme.bold_font(9)
-        opts = [x[0] for x in ITEM_BUFF_OPTIONS]
+        body = Frame(self)
+        body.pack(fill='both', expand=True)
+        body.columnconfigure((0, 1), weight=1, uniform='b')
+        body.rowconfigure((0, 1, 2), weight=1)
+
+        def cell(index, name, var, options, command):
+            box = Frame(body)
+            box.grid(row=index // 2, column=index % 2, sticky='ew', padx=6, pady=6)
+            label(box, name).grid(row=0, column=0, sticky='w')
+            box.columnconfigure(0, weight=1)
+            binding_box(box, config.bot, name, clearable=True, width=74).grid(row=0, column=1, padx=(8, 6))
+            ttk.OptionMenu(box, var, var.get(), *[x[0] for x in options], command=command).grid(row=0, column=2)
+
         for i in range(1, 5):
             key = f'Item buff {i}'
-            sec = self.settings.get(key)
-            var = tk.StringVar(value=_seconds_to_label(sec, ITEM_BUFF_OPTIONS))
+            var = tk.StringVar(value=_seconds_to_label(self.settings.get(key), ITEM_BUFF_OPTIONS))
             self.item_vars.append(var)
-            self.grid_rowconfigure(i - 1, weight=1)
-            tk.Label(self, text=key, font=small, fg=theme.MUTED, anchor='w') \
-                .grid(row=i - 1, column=0, sticky=tk.W, padx=(2, 10), pady=3)
-            om = ttk.OptionMenu(self, var, var.get(), *opts, command=lambda v, k=key: self._on_item_change(k))
-            om.config(width=10)
-            om.grid(row=i - 1, column=1, sticky=tk.E, pady=3)
-
-        self.grid_rowconfigure(4, weight=1)
-        tk.Label(self, text='Familiar pot', font=small, fg=theme.MUTED, anchor='w') \
-            .grid(row=4, column=0, sticky=tk.W, padx=(2, 10), pady=3)
-        fam_opts = [x[0] for x in FAMILIAR_OPTIONS]
-        fam = ttk.OptionMenu(self, self.familiar_var, self.familiar_var.get(), *fam_opts,
-                             command=lambda v: self._on_familiar_change())
-        fam.config(width=10)
-        fam.grid(row=4, column=1, sticky=tk.E, pady=3)
+            cell(i - 1, key, var, ITEM_BUFF_OPTIONS, lambda v, k=key: self._on_item_change(k))
+        cell(4, 'Familiar pot', self.familiar_var, FAMILIAR_OPTIONS, lambda v: self._on_familiar_change())
 
     def _on_item_change(self, key):
         idx = int(key.split()[-1]) - 1

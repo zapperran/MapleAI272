@@ -79,35 +79,43 @@ class File(MenuBarItem):
             session.save(routine_path=file_path)
 
     @staticmethod
-    @utils.run_if_disabled('\n[!] Cannot load minimap while MapleAI is enabled')
-    def _load_minimap():
+    @utils.run_if_disabled('\n[!] Cannot load a minimap while MapleAI is enabled')
+    def _load_minimap(file_path=None):
         """Let the user select a minimap PNG from assets/minimaps. When you start (Insert) with auto routine, waypoints will be taken from this map instead of OCR."""
-        file_path = askopenfilename(initialdir=get_minimaps_dir(),
-                                    title='Select a minimap',
-                                    filetypes=[('PNG', '*.png'), ('All', '*')])
+        if not file_path:
+            file_path = askopenfilename(initialdir=get_minimaps_dir(),
+                                        title='Select a minimap',
+                                        filetypes=[('PNG', '*.png'), ('All', '*')])
         if file_path:
             config.selected_minimap_path = file_path
             session.save(minimap_path=file_path)
             config.gui.view.status.set_minimap(os.path.basename(file_path))
-            print(f"\n[~] Loaded minimap: {file_path}")
+            print(f"\n[~] Loaded minimap: {theme_name(file_path)}")
+            config.routine.switch_map()        # that map's saved points (if any) replace the current ones
             print("     When you start (Insert) with auto routine, waypoints will be taken from this map (OCR will be skipped).")
 
     @staticmethod
     @utils.run_if_disabled('\n[!] Cannot load command books while MapleAI is enabled')
-    def _load_commands():
+    def _load_commands(file_path=None):
         if config.routine.dirty:
             if not askyesno(title='Load Command Book',
                             message='Loading a new command book will discard the current routine, '
                                     'which has unsaved changes. Would you like to proceed anyways?',
                             icon='warning'):
                 return
-        file_path = askopenfilename(initialdir=os.path.join(config.RESOURCES_DIR, 'command_books'),
-                                    title='Select a command book',
-                                    filetypes=[('*.py', '*.py')])
+        if not file_path:
+            file_path = askopenfilename(initialdir=os.path.join(config.RESOURCES_DIR, 'command_books'),
+                                        title='Select a command book',
+                                        filetypes=[('*.py', '*.py')])
         if file_path:
             config.bot.load_commands(file_path)
             if config.bot.command_book is not None:
                 session.save(command_book_path=file_path)
+
+
+def theme_name(path):
+    from src.gui import theme
+    return theme.friendly_name(path)
 
 
 def get_routines_dir():

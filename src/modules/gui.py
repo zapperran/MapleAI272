@@ -17,6 +17,7 @@ class GUI:
         config.gui = self
 
         self.root = tk.Tk()
+        self.root.attributes('-alpha', 0.0)   # invisible until every page is built, so the window appears once
         self.root.title('MapleAI')
         icon = tk.PhotoImage(file='assets/icon.png')
         self.root.iconphoto(False, icon)
@@ -53,15 +54,15 @@ class GUI:
         self.navigation.bind('<<NotebookTabChanged>>', self._resize_window)
         self.root.focus()
 
+        # Build every page now, while the window is still invisible, then show it (once)
+        self._prewarm()
         # Restore previous session after a short delay (so window is shown)
-        self.root.after(100, self._restore_session)
-        self.root.after(400, self._prewarm)
+        self.root.after(150, self._restore_session)
 
     def _prewarm(self):
         """Visits every page once while the window is invisible, so the panel images are already built
-        and switching tabs later is instant."""
+        and switching tabs later is instant. Ends by making the window visible."""
         try:
-            self.root.attributes('-alpha', 0.0)
             for tab in self.navigation.tabs():
                 self.navigation.select(tab)
                 self.root.update()
@@ -95,14 +96,21 @@ class GUI:
                 config.bot.load_commands(cb_path)
             except Exception:
                 pass
-        if routine_path and os.path.isfile(routine_path) and config.bot.command_book is not None:
+        # auto.csv was only a placeholder from the days a routine file was needed: the points of each map
+        # are saved on their own now, so only a routine file the user really made is loaded again.
+        has_file = bool(routine_path and os.path.isfile(routine_path)
+                        and os.path.basename(routine_path).lower() != 'auto.csv'
+                        and config.bot.command_book is not None)
+        if has_file:
             try:
                 config.routine.load(routine_path)
             except Exception:
-                pass
+                has_file = False
         if minimap_path and os.path.isfile(minimap_path):
             config.selected_minimap_path = minimap_path
             config.gui.view.status.set_minimap(os.path.basename(minimap_path))
+        if not has_file:
+            config.routine.switch_map()
 
     def set_routine(self, arr):
         self.routine_var.set(arr)

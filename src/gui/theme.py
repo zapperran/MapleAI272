@@ -270,6 +270,35 @@ def bg_of(widget):
 _fonts = {}
 
 
+_MINOR = {'a', 'an', 'and', 'at', 'for', 'of', 'on', 'the', 'to', 'with'}
+
+
+def title_case(text):
+    """'Activity log' -> 'Activity Log'. Words that already have capitals, digits or symbols are left alone."""
+    out = []
+    for i, word in enumerate(str(text).split(' ')):
+        if not word or not word[0].isalpha() or any(c.isupper() or c.isdigit() for c in word):
+            out.append(word)
+        elif i and word in _MINOR:
+            out.append(word)
+        else:
+            out.append(word[0].upper() + word[1:])
+    return ' '.join(out)
+
+
+def friendly_name(filename):
+    """'thunder_breaker.py' -> 'Thunder Breaker', 'Map_Nostalgic_Drive-in_Theater_1.png' -> 'Nostalgic Drive In Theater 1'."""
+    import os, re
+    stem = os.path.splitext(os.path.basename(str(filename)))[0]
+    stem = re.sub(r'^Map_', '', stem)
+    auto = stem.lower().endswith('_auto')           # generated class books that sit next to a community book
+    if auto:
+        stem = stem[:-5]
+    name = title_case(re.sub(r'[\s_\-]+', ' ', stem).strip().lower() if stem.islower() else
+                      re.sub(r'[\s_\-]+', ' ', stem).strip())
+    return name + ' (Auto)' if auto else name
+
+
 def bold_font(size=10):
     if size not in _fonts:
         _fonts[size] = tkfont.Font(family=FONT, size=size, weight='bold')
@@ -543,6 +572,14 @@ class Card(ttk.Frame):
         self.set_title(name)
         self.bind('<Configure>', self._resize, add='+')
 
+    def add_info(self, text):
+        """Puts a small (i) in the top right corner of the panel; hovering over it shows TEXT."""
+        if getattr(self, '_info', None) is not None:
+            self._info.destroy()
+        self._info = InfoTip(self, text)
+        self._info.place(relx=1.0, x=self._pad[2] - 12, y=-self._pad[1] + 12, anchor='ne')
+        tk.Misc.lift(self._info)
+
     def set_title(self, name):
         if self._title is not None:
             self._title.destroy()
@@ -583,6 +620,69 @@ class Card(ttk.Frame):
             super().configure(**cnf)
 
     config = configure
+
+
+class InfoTip(tk.Canvas):
+    """A small (i) circle. Hover over it and a note appears; move away and it goes."""
+
+    def __init__(self, parent, text, size=20, **kwargs):
+        super().__init__(parent, width=size, height=size, bg=bg_of(parent), bd=0, highlightthickness=0,
+                         cursor='question_arrow', **kwargs)
+        self._text = text
+        self._tip = None
+        self._after = None
+        self._circle = self.create_oval(2, 2, size - 2, size - 2, fill='#1D0A10', outline=RUBY_LIGHT, width=1.4)
+        self.create_text(size / 2, size / 2 + 0.5, text='i', fill='#FFB0BF', font=bold_font(9))
+        self.bind('<Enter>', self._enter)
+        self.bind('<Leave>', self._leave)
+
+    def _enter(self, _):
+        self.itemconfigure(self._circle, fill='#3A0F1A')
+        self._after = self.after(180, self._show)
+
+    def _leave(self, _):
+        self.itemconfigure(self._circle, fill='#1D0A10')
+        if self._after is not None:
+            self.after_cancel(self._after)
+            self._after = None
+        self._hide()
+
+    def _show(self):
+        self._after = None
+        if self._tip is not None:
+            return
+        tip = tk.Toplevel(self)
+        tip.withdraw()
+        tip.overrideredirect(True)
+        try:
+            tip.attributes('-topmost', True)
+        except tk.TclError:
+            pass
+        edge = tk.Frame(tip, bg=RUBY_LIGHT)
+        edge.pack()
+        body = tk.Frame(edge, bg='#17080D')
+        body.pack(padx=1, pady=1)
+        tk.Label(body, text=self._text, justify='left', wraplength=300, bg='#17080D', fg=TEXT,
+                 font=bold_font(9), padx=12, pady=9).pack()
+        tip.update_idletasks()
+        w, h = tip.winfo_reqwidth(), tip.winfo_reqheight()
+        x = self.winfo_rootx() + self.winfo_width() - w
+        y = self.winfo_rooty() + self.winfo_height() + 6
+        x = max(0, min(x, self.winfo_screenwidth() - w - 4))
+        if y + h > self.winfo_screenheight() - 4:
+            y = self.winfo_rooty() - h - 6
+        tip.geometry(f'+{x}+{y}')
+        tip.deiconify()
+        self._tip = tip
+
+    def _hide(self):
+        if self._tip is not None:
+            self._tip.destroy()
+            self._tip = None
+
+    def destroy(self):
+        self._hide()
+        super().destroy()
 
 
 class Well(tk.Canvas):

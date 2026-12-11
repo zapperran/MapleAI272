@@ -59,6 +59,9 @@ LIE_DETECTOR_TEMPLATE = cv2.imread('assets/lie_detector_template.png', 0)
 # Set to True to bring back the siren (it pauses the bot until you press Start/stop).
 ENABLE_ALERTS = False
 
+# Seconds between rune checks (0.025 = 40 times a second). The check only looks at the small minimap.
+RUNE_CHECK_INTERVAL = 0.025
+
 
 def get_alert_path(name):
     return os.path.join(Notifier.ALERTS_DIR, f'{name}.mp3')
@@ -76,6 +79,8 @@ class Notifier:
         self.ready = False
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
+        self.rune_thread = threading.Thread(target=self._rune_loop)
+        self.rune_thread.daemon = True
 
         self.room_change_threshold = 0.9
         self.rune_alert_delay = 270         # 4.5 minutes
@@ -85,6 +90,7 @@ class Notifier:
 
         print('\n[~] Started notifier')
         self.thread.start()
+        self.rune_thread.start()
 
     def _main(self):
         self.ready = True
@@ -198,13 +204,20 @@ class Notifier:
                         self._ping('ding')
                     prev_others = others
 
-                # Check for rune
-                now = time.time()
-                if not config.bot.rune_active:
+                # (The rune check runs in its own fast loop, _rune_loop.)
+            time.sleep(0.05)
+
+    def _rune_loop(self):
+        """Looks for a rune on the minimap about 40 times a second. It only searches the small minimap
+        picture, so it is cheap, and it runs apart from the slower full-screen checks in _main."""
+
+        while True:
+            if config.enabled and not config.bot.rune_active:
+                minimap = config.capture.minimap.get('minimap') if config.capture.minimap else None
+                if minimap is not None and config.routine.sequence:
                     filtered = utils.filter_color(minimap, RUNE_RANGES)
                     matches = utils.multi_match(filtered, RUNE_TEMPLATE, threshold=0.9)
-                    rune_start_time = now
-                    if matches and config.routine.sequence:
+                    if matches:
                         abs_rune_pos = (matches[0][0], matches[0][1])
                         config.bot.rune_pos = utils.convert_to_relative(abs_rune_pos, minimap)
                         distances = list(map(distance_to_rune, config.routine.sequence))
@@ -212,10 +225,7 @@ class Notifier:
                         config.bot.rune_closest_pos = config.routine[index].location
                         config.bot.rune_active = True
                         self._ping('rune_appeared', volume=0.75)
-                # elif now - rune_start_time > self.rune_alert_delay:     # Alert if rune hasn't been solved
-                #     config.bot.rune_active = False
-                #     self._alert('siren')
-            time.sleep(0.05)
+            time.sleep(RUNE_CHECK_INTERVAL)
 
     def _alert(self, name, volume=0.75):
         """
