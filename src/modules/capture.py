@@ -1,0 +1,405 @@
+"""A module for tracking useful in-game information."""
+
+import time
+import gc
+import cv2
+import threading
+import ctypes
+import mss
+import mss.windows
+import numpy as np
+from src.common import config, utils
+from ctypes import wintypes
+user32 = ctypes.windll.user32
+user32.SetProcessDPIAware()
+
+
+# Titles of the game window, most specific first (case-insensitive). The client here is
+# "Swordie Plus"; "MapleStory" is kept for the official client. If none of them is found,
+# every monitor is searched in turn for the minimap instead.
+GAME_WINDOW_TITLES = ('Swordie Plus', 'MapleStory', 'Swordie')
+
+# Where the inner minimap starts, measured from the top-left of the TL template match
+MM_TL_OFFSET = (6, 37)
+
+# Where the inner minimap ends, measured back from the bottom-right of the BR template match
+MM_BR_OFFSET = (8, 7)
+
+# The BR corner is only searched for at least this far right of / below the TL corner (px)
+MM_MIN_CORNER_GAP = (80, 40)
+
+# Corner matches scoring below this (0-1) are treated as "not found" (e.g. the game is not on
+# this screen, or a window covers the minimap). A real minimap scores 1.0, while random desktop
+# content scores up to ~0.75, so keep this well above that.
+MM_MATCH_THRESHOLD = 0.8
+
+# The corners are matched at several sizes too, so a minimap drawn larger or smaller than the one
+# the templates were cut from (UI scale, game resolution) is still found.
+MM_MATCH_SCALES = (1.0, 0.9, 1.1, 0.8, 1.2, 0.7, 1.3, 0.6, 1.5, 1.75, 2.0)
+
+# The player dot is matched at several sizes, so changing the minimap zoom / size does not
+# break detection. The dot counts as found when its match score is at least this (0-1).
+PLAYER_MATCH_THRESHOLD = 0.8
+PLAYER_MATCH_SCALES = (0.75, 0.85, 1.0, 1.15, 1.3, 1.5)
+
+# Offset in pixels to adjust for windowed mode
+WINDOWED_OFFSET_TOP = 36
+WINDOWED_OFFSET_LEFT = 10
+
+# The top-left and bottom-right corners of the minimap window
+MM_TL_TEMPLATE = cv2.imread('assets/minimap_tl_template.png', 0)
+MM_BR_TEMPLATE = cv2.imread('assets/minimap_br_template.png', 0)
+
+MMT_HEIGHT = max(MM_TL_TEMPLATE.shape[0], MM_BR_TEMPLATE.shape[0])
+MMT_WIDTH = max(MM_TL_TEMPLATE.shape[1], MM_BR_TEMPLATE.shape[1])
+
+# The player's symbol on the minimap
+PLAYER_TEMPLATE = cv2.imread('assets/player_template.png', 0)
+PT_HEIGHT, PT_WIDTH = PLAYER_TEMPLATE.shape
+
+
+def _match_corner(frame, template):
+    """
+    Finds the best match of TEMPLATE in FRAME using normalized correlation, which (unlike
+    plain TM_CCOEFF) is not fooled by bright areas of the screen.
+    :return: (top_left, bottom_right, score) of the best match
+    """
+
+    if frame.ndim == 3:
+        code = cv2.COLOR_BGRA2GRAY if frame.shape[2] == 4 else cv2.COLOR_BGR2GRAY
+        gray = cv2.cvtColor(frame, code)
+    else:
+        gray = frame
+    result = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, top_left = cv2.minMaxLoc(result)
+    h, w = template.shape[:2]
+    bottom_right = (top_left[0] + w, top_left[1] + h)
+    return top_left, bottom_right, score
+
+
+def _minimap_bounds(frame):
+    """
+    Locates the minimap inside FRAME from its two window corners. The bottom-right corner is
+    only searched for below and to the right of the top-left one, so it cannot match look-alike
+    edges elsewhere on the screen.
+    :return: (mm_tl, mm_br, min_score)
+    """
+
+    if frame.ndim == 3:
+        code = cv2.COLOR_BGRA2GRAY if frame.shape[2] == 4 else cv2.COLOR_BGR2GRAY
+        frame = cv2.cvtColor(frame, code)
+
+    best = None
+    for s in MM_MATCH_SCALES:
+        tl_t, br_t = _scaled(MM_TL_TEMPLATE, s), _scaled(MM_BR_TEMPLATE, s)
+        if tl_t.shape[0] > frame.shape[0] or tl_t.shape[1] > frame.shape[1]:
+            continue
+        tl, _, tl_score = _match_corner(frame, tl_t)
+        x0 = tl[0] + round(MM_MIN_CORNER_GAP[0] * s)
+        y0 = tl[1] + round(MM_MIN_CORNER_GAP[1] * s)
+        sub = frame[y0:, x0:]
+        if sub.shape[0] < br_t.shape[0] or sub.shape[1] < br_t.shape[1]:
+            continue
+        _, br, br_score = _match_corner(sub, br_t)
+        score = min(tl_score, br_score)
+        if best is None or score > best[0]:
+            best = (score, s, tl, (br[0] + x0, br[1] + y0))
+
+    if best is None:
+        return (0, 0), (PT_WIDTH, PT_HEIGHT), 0.0
+    score, s, tl, br = best
+    mm_tl = (tl[0] + round(MM_TL_OFFSET[0] * s), tl[1] + round(MM_TL_OFFSET[1] * s))
+    mm_br = (
+        max(mm_tl[0] + PT_WIDTH, br[0] - round(MM_BR_OFFSET[0] * s)),
+        max(mm_tl[1] + PT_HEIGHT, br[1] - round(MM_BR_OFFSET[1] * s))
+    )
+    return mm_tl, mm_br, score
+
+
+def _scaled(template, s):
+    """Returns TEMPLATE resized by the factor S (never smaller than 3x3)."""
+
+    if s == 1.0:
+        return template
+    h, w = template.shape[:2]
+    interp = cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR
+    return cv2.resize(template, (max(3, round(w * s)), max(3, round(h * s))),
+                      interpolation=interp)
+
+
+# A private copy of user32 so the argument types set below cannot affect other modules
+_u32 = ctypes.WinDLL('user32', use_last_error=True)
+_EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+_u32.EnumWindows.argtypes = [_EnumWindowsProc, wintypes.LPARAM]
+_u32.IsWindowVisible.argtypes = [wintypes.HWND]
+_u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+_u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+
+
+def _find_game_window():
+    """
+    Finds the game window by title (case-insensitive). A title that is exactly one of
+    GAME_WINDOW_TITLES wins over one that merely starts with it; ties go to the largest window.
+    :return: The window handle, or 0 if there is no such window.
+    """
+
+    wanted = [t.lower() for t in GAME_WINDOW_TITLES]
+    exact, prefix = [], []
+
+    def visit(hwnd, _):
+        try:
+            if _u32.IsWindowVisible(hwnd):
+                length = _u32.GetWindowTextLengthW(hwnd)
+                if length:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    _u32.GetWindowTextW(hwnd, buf, length + 1)
+                    title = buf.value.strip().lower()
+                    rect = wintypes.RECT()
+                    _u32.GetWindowRect(hwnd, ctypes.byref(rect))
+                    area = (rect.right - rect.left) * (rect.bottom - rect.top)
+                    if title in wanted:
+                        exact.append((area, hwnd))
+                    elif any(title.startswith(w) for w in wanted):
+                        prefix.append((area, hwnd))
+        except Exception:
+            pass
+        return True
+
+    _u32.EnumWindows(_EnumWindowsProc(visit), 0)
+    for group in (exact, prefix):
+        if group:
+            return max(group)[1]
+    return 0
+
+
+class Capture:
+    """
+    A class that tracks player position and various in-game events. It constantly updates
+    the config module with information regarding these events. It also annotates and
+    displays the minimap in a pop-up window.
+    """
+
+    def __init__(self):
+        """Initializes this Capture object's main thread."""
+
+        config.capture = self
+
+        self.frame = None
+        self.minimap = {}
+        self.minimap_ratio = 1
+        self.minimap_sample = None
+        self.sct = None
+        self.window = {
+            'left': 0,
+            'top': 0,
+            'width': 1366,
+            'height': 768
+        }
+
+        self.ready = False
+        self.calibrated = False
+        self.thread = threading.Thread(target=self._main)
+        self.thread.daemon = True
+        # Reuse a single buffer for screenshots to avoid allocating 4+ MiB every ~1 ms (ArrayMemoryError).
+        self._frame_buffer = None
+        self._gc_counter = 0  # Counter for periodic garbage collection
+
+    def start(self):
+        """Starts this Capture's thread."""
+
+        print('\n[~] Started video capture')
+        self.thread.start()
+
+    def _main(self):
+        """Constantly monitors the player's position and in-game events."""
+
+        mss.windows.CAPTUREBLT = 0
+        while True:
+            # Calibrate screen capture
+            handle = _find_game_window()
+            rect = wintypes.RECT()
+            user32.GetWindowRect(handle, ctypes.pointer(rect))
+            rect = (rect.left, rect.top, rect.right, rect.bottom)
+            rect = tuple(max(0, x) for x in rect)
+
+            use_monitor = (not handle
+                           or rect[2] - rect[0] < MMT_WIDTH
+                           or rect[3] - rect[1] < MMT_HEIGHT)
+            if use_monitor:
+                # Game window not found: look for the minimap on each monitor in turn
+                with mss.mss() as monitor_sct:
+                    monitors = monitor_sct.monitors[1:] or [monitor_sct.monitors[0]]
+                idx = getattr(self, '_monitor_index', 0) % len(monitors)
+                mon = monitors[idx]
+                self.window['left'] = mon['left']
+                self.window['top'] = mon['top']
+                self.window['width'] = mon['width']
+                self.window['height'] = mon['height']
+                if not getattr(self, '_warned_no_window', False):
+                    print(f"\n[!] No window titled {' / '.join(GAME_WINDOW_TITLES)} found - "
+                          f'searching all {len(monitors)} monitor(s) for the minimap instead')
+                    self._warned_no_window = True
+            else:
+                if not getattr(self, '_announced_window', False):
+                    print(f'\n[~] Found the game window at {rect[0]}, {rect[1]} '
+                          f'({rect[2] - rect[0]}x{rect[3] - rect[1]})')
+                    self._announced_window = True
+                self.window['left'] = rect[0]
+                self.window['top'] = rect[1]
+                self.window['width'] = max(rect[2] - rect[0], MMT_WIDTH)
+                self.window['height'] = max(rect[3] - rect[1], MMT_HEIGHT)
+
+            # Calibrate by finding the top-left and bottom-right corners of the minimap
+            with mss.mss() as self.sct:
+                self.frame = self.screenshot()
+            if self.frame is None:
+                continue
+
+            # Search only in the top-left of the frame (minimap is always there), but never
+            # in an area smaller than the templates themselves.
+            h_frame, w_frame = self.frame.shape[:2]
+            if use_monitor:
+                # The game may not fill the monitor, so search the whole screen
+                roi_h, roi_w = h_frame, w_frame
+            else:
+                roi_h = min(h_frame, max(int(h_frame * 0.3), 220))
+                roi_w = min(w_frame, max(int(w_frame * 0.3), 340))
+            temp_frame = self.frame[0:roi_h, 0:roi_w]
+            if temp_frame.shape[0] < MMT_HEIGHT or temp_frame.shape[1] < MMT_WIDTH:
+                print('\n[!] Capture area is too small - is the MapleStory window visible and '
+                      "titled exactly 'MapleStory'? Retrying in 1 second")
+                time.sleep(1)
+                continue
+
+            mm_tl, mm_br, score = _minimap_bounds(temp_frame)
+            if score < MM_MATCH_THRESHOLD:
+                # Save what the bot sees (once per screen position) so a failure can be inspected
+                dumped = getattr(self, '_dumped', set())
+                dump_key = (self.window['left'], self.window['top'])
+                if dump_key not in dumped:
+                    dumped.add(dump_key)
+                    self._dumped = dumped
+                    dump_path = f'debug_capture_{dump_key[0]}_{dump_key[1]}.png'
+                    try:
+                        small = temp_frame[0:540, 0:960]
+                        cv2.imwrite(dump_path, cv2.cvtColor(small, cv2.COLOR_BGRA2BGR))
+                        print(f'\n[~] Saved what the bot sees to {dump_path}')
+                    except Exception as e:
+                        print(f'\n[!] Could not save {dump_path}: {e}')
+                if use_monitor and len(monitors) > 1:
+                    # Not on this monitor - try the next one right away, pause after a full lap
+                    self._monitor_index = idx + 1
+                    self._monitor_misses = getattr(self, '_monitor_misses', 0) + 1
+                    if self._monitor_misses % len(monitors):
+                        continue
+                print('\n[!] Could not find the minimap (best corner match '
+                      f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
+                      '(not the login screen), and make sure nothing covers the top-left of '
+                      'the game, including the MapleAI window. Retrying in 1 second')
+                time.sleep(1)
+                continue
+            if use_monitor:
+                self._monitor_index = idx
+                self._monitor_misses = 0
+                print(f'\n[~] Found the minimap on monitor {idx + 1}')
+
+            self.minimap_ratio = (mm_br[0] - mm_tl[0]) / (mm_br[1] - mm_tl[1])
+            self.minimap_sample = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
+            self.calibrated = True
+
+            with mss.mss() as self.sct:
+                while True:
+                    if not self.calibrated:
+                        break
+
+                    # Take screenshot
+                    self.frame = self.screenshot()
+                    if self.frame is None:
+                        continue
+
+                    # Crop the frame to only show the minimap (copy so GUI thread
+                    # does not hold a reference to the full frame and cause memory pressure).
+                    minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]].copy()
+
+                    # Determine the player's position
+                    player = utils.multi_match_multiscale(
+                        minimap, PLAYER_TEMPLATE,
+                        threshold=PLAYER_MATCH_THRESHOLD,
+                        scales=PLAYER_MATCH_SCALES
+                    )
+                    if player:
+                        config.player_pos = utils.convert_to_relative(player[0], minimap)
+
+                    # Package display information to be polled by GUI
+                    self.minimap = {
+                        'minimap': minimap,
+                        'rune_active': config.bot.rune_active,
+                        'rune_pos': config.bot.rune_pos,
+                        'path': config.path,
+                        'player_pos': config.player_pos
+                    }
+
+                    if not self.ready:
+                        self.ready = True
+
+                    # Periodic garbage collection every ~100 frames (~1.6s at 60fps) to help
+                    # free memory when system is under pressure (reduces "unable to alloc" errors).
+                    self._gc_counter += 1
+                    if self._gc_counter >= 100:
+                        gc.collect()
+                        self._gc_counter = 0
+
+                    # ~60 fps to reduce mss allocation pressure (grab allocates internally).
+                    time.sleep(0.016)
+
+    def get_minimap_from_frame(self, frame):
+        """
+        Find the minimap by searching the entire frame for TL/BR corners (no ROI).
+        Use this when the pre-cropped minimap might be wrong (e.g. for auto routine resolution).
+        Converts BGRA (mss) to BGR so matching matches test_minimap_finder / cv2.imread.
+        :param frame: Full game window image (e.g. self.frame), BGR or BGRA
+        :return: Minimap crop as numpy array, or None if not found
+        """
+        if frame is None or frame.size == 0:
+            return None
+        # Normalise to BGR so matching is same as test script (saved frame loaded as BGR)
+        if frame.ndim == 3 and frame.shape[2] == 4:
+            frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        h, w = frame.shape[:2]
+        if (MM_TL_TEMPLATE.shape[0] > h or MM_TL_TEMPLATE.shape[1] > w or
+                MM_BR_TEMPLATE.shape[0] > h or MM_BR_TEMPLATE.shape[1] > w):
+            return None
+        mm_tl, mm_br, score = _minimap_bounds(frame)
+        if score < MM_MATCH_THRESHOLD:
+            return None
+        # Bounds check so we never return invalid crop
+        if mm_br[0] <= mm_tl[0] or mm_br[1] <= mm_tl[1]:
+            return None
+        if mm_tl[0] < 0 or mm_tl[1] < 0 or mm_br[0] > w or mm_br[1] > h:
+            return None
+        return frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
+
+    def screenshot(self, delay=1):
+        try:
+            shot = self.sct.grab(self.window)
+            h, w = shot.height, shot.width
+            need_shape = (h, w, 4)
+            if self._frame_buffer is None or self._frame_buffer.shape != need_shape:
+                self._frame_buffer = np.empty(need_shape, dtype=np.uint8)
+            np.copyto(
+                self._frame_buffer,
+                np.frombuffer(shot.raw, dtype=np.uint8).reshape(need_shape),
+            )
+            return self._frame_buffer
+        except MemoryError:
+            # mss allocates a bytearray inside grab(); when system is low on memory
+            # that can fail. Force GC and pause, then retry so the loop can continue.
+            print('\n[!] Capture: memory error in screenshot, forcing GC then retrying...')
+            gc.collect()
+            time.sleep(2)
+            return None
+        except mss.exception.ScreenShotError:
+            print(f'\n[!] Error while taking screenshot, retrying in {delay} second'
+                  + ('s' if delay != 1 else ''))
+            time.sleep(delay)
