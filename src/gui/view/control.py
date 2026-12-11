@@ -20,7 +20,7 @@ class Banner(tk.Frame):
         except Exception:
             pass
 
-        self.title_img = theme.heading_image('MapleAI', 30, theme.RUBY_LIGHT, shadow='#2A0509')
+        self.title_img = theme.heading_image('MapleAI', 30, theme.RUBY_LIGHT, shadow=theme.TITLE_SHADOW)
         if self.title_img:
             tk.Label(self, image=self.title_img, bg=theme.BG).grid(row=0, column=1, rowspan=2, sticky=tk.W)
         else:

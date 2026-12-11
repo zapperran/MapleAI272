@@ -36,7 +36,7 @@ class Controls(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Controls', **kwargs)
         self.add_info('The keys MapleAI itself listens for, and Interact: the game key for NPC / Gather, which '
-                      'the bot presses to activate a rune. The bot needs all of these, so they can not be '
+                      'MapleAI presses to activate a rune. It needs all of these, so they can not be '
                       'left empty.')
         rows = (('Start / stop', config.listener, 'Start/stop'),
                 ('Reload routine', config.listener, 'Reload routine'),

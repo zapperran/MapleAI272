@@ -22,6 +22,7 @@ RUNE_BUFF_TEMPLATE = cv2.imread('assets/rune_buff_template.jpg', 0)
 # If pressing Interact shows no arrows, the character is not quite on the rune. The bot then shifts
 # along the platform by these amounts (in minimap fractions) and tries again, nearest offsets first.
 RUNE_SWEEP = (0.0, 0.012, -0.012, 0.024, -0.024, 0.038, -0.038)
+RUNE_RETRY_WAIT = 3.0            # seconds the game makes you wait after a wrong rune answer
 
 # Folder for saving frames when rune detection fails (project root)
 FAILED_DETECTIONS_FOLDER = "failed_detections"
@@ -71,7 +72,7 @@ class Bot(Configurable):
         :return:    None
         """
 
-        print('\n[~] Started main bot loop')
+        print('\n[~] Started main loop')
         self.thread.start()
 
     def _main(self):
@@ -302,6 +303,7 @@ class Bot(Configurable):
         """
         global attempts
         print("attempt: ", str(attempts))
+        self._wait_for_rune_retry()
         self._rune_align_until_stable()
         if not config.enabled:
             return
@@ -352,6 +354,12 @@ class Bot(Configurable):
                         attempts = 0
                         solution_found = True
                         config.runes_solved = getattr(config, 'runes_solved', 0) + 1
+                        break                       # counted once, the buff is clicked once
+                if not solution_found:
+                    # The arrows were entered but the rune buff never showed up: the answer was wrong.
+                    # The game makes you wait 3 seconds before the next try.
+                    self._rune_retry_at = time.time() + RUNE_RETRY_WAIT
+                    print(f'[rune] the answer was wrong - waiting {RUNE_RETRY_WAIT:.0f}s before the next try')
                 self.rune_active = False
                 break
         config.attack_paused = False
@@ -369,6 +377,12 @@ class Bot(Configurable):
         if attempts > 20:
             os.system('taskkill /f /im "MapleStory.exe"')
             os.system(f'taskkill /f /pid {os.getpid()}')
+
+    def _wait_for_rune_retry(self):
+        """After a wrong answer the game blocks the rune for RUNE_RETRY_WAIT seconds; wait that out first."""
+        wait_until = getattr(self, '_rune_retry_at', 0.0)
+        while config.enabled and time.time() < wait_until:
+            time.sleep(0.1)
 
     def _get_next_failed_image_number(self):
         """

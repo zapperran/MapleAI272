@@ -361,8 +361,50 @@ def _attack_active():
                 and not getattr(config, 'tb_pause', 0) and not getattr(config, 'attack_paused', False))
 
 
+COOLDOWNS_PER_PASS = 3          # at most this many ready cooldown skills are cast between two chain passes
+
+
+def _cooldown_tracker():
+    """The tracker that remembers when each cooldown skill was last cast. It is shared with SkillRotation, so a
+    skill cast here is not cast again there (and the other way round)."""
+    from src.routine.cooldown_tracker import CooldownTracker
+    bot = getattr(config, 'bot', None)
+    if bot is None:
+        return None
+    tracker = getattr(bot, 'cooldown_tracker', None)
+    if tracker is None or getattr(tracker, '_cooldowns_ref', None) is not SKILL_COOLDOWNS:
+        tracker = CooldownTracker(SKILL_COOLDOWNS)
+        tracker._cooldowns_ref = SKILL_COOLDOWNS
+        setattr(bot, 'cooldown_tracker', tracker)
+    return tracker
+
+
+def _stop_casting():
+    return (not config.enabled or getattr(config, 'tb_pause', 0) or getattr(config, 'attack_paused', False)
+            or _precise() or _moving_pause())
+
+
+def _cast_ready_cooldowns():
+    """Casts the cooldown skills that are ready (and have a key). The chain stops for each one and carries on
+    right after, so the skills are used as soon as they come back, wherever the character is."""
+    tracker = _cooldown_tracker()
+    if tracker is None:
+        return
+    ready = [k for k in tracker.get_available() if SKILL_COOLDOWNS.get(k, 0) > 0 and getattr(Key, k, '')]
+    random.shuffle(ready)
+    for name in ready[:COOLDOWNS_PER_PASS]:
+        if _stop_casting():
+            return
+        tracker.record_used(name)           # claimed first, so SkillRotation does not cast it a second time
+        _throttle()
+        press(getattr(Key, name), SKILL_PRESS_COUNTS.get(name, 1), down_time=_hold(), up_time=_gap())
+        _log(f'cast {name}')
+
+
 def _attacker_chain():
-    """One pass of ATTACK_CHAIN for the background loop, stopping between casts if a pause was requested."""
+    """One pass of the background loop: the cooldown skills that are ready, then ATTACK_CHAIN, stopping between
+    casts if a pause was requested."""
+    _cast_ready_cooldowns()
     if not ATTACK_CHAIN:            # every chain skill was removed or switched off: nothing to chain, just wait
         time.sleep(0.1)
         return
@@ -596,6 +638,27 @@ def _jump_off(toward_x):
         _settle(0.3, 1.0)
 
 
+_rope_try = {'key': None, 'n': 0}      # failed Rope Lifts towards the current target
+ROPE_SIDE_STEP = 0.012                 # how far to the side each retry lines up (minimap fraction)
+
+
+def _rope_aim(target):
+    """Where to line up for Rope Lift. It goes straight up, so a rune on the very edge of a platform is
+    missed by a hair when the character lines up exactly with it: he rises beside the platform and drops
+    back. After each failed lift the next try lines up a little further to one side, then the other
+    (the middle of the map first, since the platform more likely extends that way)."""
+    key = (round(target[0], 2), round(target[1], 2))
+    if _rope_try['key'] != key:
+        _rope_try['key'], _rope_try['n'] = key, 0
+    n = _rope_try['n']
+    if n == 0:
+        return target[0], 0
+    n = (n - 1) % 8 + 1                                  # up to four steps out on each side, then start over
+    first = 1 if target[0] < 0.5 else -1
+    side = first if n % 2 == 1 else -first
+    return target[0] + side * ROPE_SIDE_STEP * ((n + 1) // 2), n
+
+
 def step(direction, target):
     """
     Performs one movement step in the given DIRECTION towards TARGET.
@@ -682,7 +745,7 @@ def skill_rotation_main_attack(main_key, duration):
     _announce('skill_rotation_main_attack()')
     if not ATTACK_CHAIN:
         _once('no_chain', 'no chain skill has a key yet - open Settings > Skills and set the keys of your '
-                          'attack skills (the bot only moves until you do)')
+                          'attack skills (MapleAI only moves until you do)')
     if DEBUG:
         _log(f'fighting for {duration:.1f}s at x={config.player_pos[0]:.3f}')
     end = time.time() + duration

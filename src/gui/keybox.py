@@ -98,7 +98,7 @@ class KeyBox(tk.Canvas):
     # ---- drawing -------------------------------------------------------------------------------
     def _draw(self, hover=False):
         edge = theme.RUBY_LIGHT if (self._listening or hover) else theme.BORDER
-        fill = '#1A080B' if (self._listening or hover) else theme.INSET
+        fill = theme.FIELD if (self._listening or hover) else theme.INSET
         self.itemconfigure(self._img, image=theme.rounded_image(self._bw, self._bh, fill, edge))
         show_x = bool(self._clearable and self._value and not self._listening)
         if self._listening:

@@ -269,7 +269,7 @@ class UpdatePrompt(tk.Toplevel):
 
     def _stopped(self):
         if config.enabled:
-            showinfo(title='MapleAI on GitHub', message='Stop the bot first (it is running).', parent=self)
+            showinfo(title='MapleAI on GitHub', message='Press Stop first - MapleAI is running.', parent=self)
             return False
         return True
 

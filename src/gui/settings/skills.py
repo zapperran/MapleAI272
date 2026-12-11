@@ -147,8 +147,8 @@ class Skills(LabelFrame):
         self.rows = []
         self._next = 1
         self.add_info('Chain skills are pressed back to back, to attack and to travel. Cooldown skills are cast '
-                      'as soon as they are ready. Movement keys (Jump, Rope Lift) are what the bot uses to '
-                      'get around.\n\nRemove a skill or untick it and the bot simply uses the others more. '
+                      'as soon as they are ready. Movement keys (Jump, Rope Lift) are what MapleAI uses to '
+                      'get around.\n\nRemove a skill or untick it and MapleAI simply uses the others more. '
                       'Click a Key box and press a key; the x (or Backspace / Delete) clears it.')
 
         self.message = tk.Label(self, text='Load a command book (File menu)\nto edit its skills here.',
@@ -278,7 +278,7 @@ class Frequent(LabelFrame):
     def __init__(self, parent, model, **kwargs):
         super().__init__(parent, 'Frequent skill', **kwargs)
         self.model = model
-        self.add_info('The key the bot presses over and over to attack while it moves around. It is used when no '
+        self.add_info('The key MapleAI presses over and over to attack while it moves around. It is used when no '
                       'chain skill is switched on.\n\nLeave it empty to use none.')
         self.body = Frame(self)
         self.body.pack(fill='both', expand=True)

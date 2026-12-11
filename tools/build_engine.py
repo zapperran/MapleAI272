@@ -89,7 +89,7 @@ old = """    _announce('skill_rotation_main_attack()')"""
 new = """    _announce('skill_rotation_main_attack()')
     if not ATTACK_CHAIN:
         _once('no_chain', 'no chain skill has a key yet - open Settings > Skills and set the keys of your '
-                          'attack skills (the bot only moves until you do)')"""
+                          'attack skills (MapleAI only moves until you do)')"""
 assert old in rot
 parts['rotation'] = rot.replace(old, new)
 

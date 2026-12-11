@@ -13,38 +13,30 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 # ---- palette -------------------------------------------------------------------------------------
-BG = '#000000'            # window background
-CARD = '#0C0506'          # panel body (children of a panel use this color)
-INSET = '#050203'         # sunken boxes: values, log, lists
-BORDER = '#2B1014'        # thin outlines of sunken boxes
-RIM = '#6B1822'           # glass rim
-RUBY = '#A5111F'          # deep ruby red
-RUBY_LIGHT = '#D12B39'      # (text accents on black)
-RUBY_DARK = '#4A0711'
-TEXT = '#F2E6E4'
+# Every color in the window comes from the active theme (see THEMES below and apply_palette()).
+# The values here are placeholders; apply_palette() fills them in when this file is loaded.
+BG = CARD = INSET = BORDER = RIM = RUBY = RUBY_LIGHT = RUBY_DARK = TEXT = MUTED = '#000000'
 WINE = TEXT               # (old name, kept so older code still works)
-MUTED = '#A8918F'
 GREEN = '#2EAD6B'
 GREEN_LIGHT = '#6EDDA0'
 GREEN_DARK = '#1B7F4E'
 AMBER = '#F0A020'
-LOG_BG = INSET
-LOG_FG = '#F3D4D0'
-
+LOG_BG = LOG_FG = '#000000'
+SURFACE = SURFACE_HI = SCROLL = FIELD = DEEP = MENU_BG = '#000000'      # raised / sunken extras
+TIP_BG = TIP_HOVER = TIP_FG = TIP_BODY = '#000000'
+ON_ACCENT = '#FFFFFF'     # text on a selected / accent-colored item
+BTN_LABEL = '#FFFFFF'     # text on the headings
+TITLE_SHADOW = '#000000'
+LOG_WARN = LOG_GOOD = LOG_INFO = LOG_DIM = '#FFFFFF'
+HIGHLIGHT = '#E0584C'     # what hover highlights lean toward
+TITLE_REDS = [('#000000',) * 3 for _ in range(5)]      # title bubbles: (top, bottom, rim) per panel
 FONT = 'Trebuchet MS'     # the one font for all text (Tk falls back to a default if it is missing)
 MONO = FONT               # the activity log uses it too
 WEIGHT = 'bold'           # weight of ordinary text ('normal' for thinner text)
 
 S = 2                     # supersampling for the glass images
 
-# title bubbles: (top, bottom, rim) - a different red for each panel
-TITLE_REDS = [
-    ('#B3182A', '#5E0A14', '#2A0509'),
-    ('#A01323', '#500811', '#240408'),
-    ('#C21F30', '#6B0B17', '#300509'),
-    ('#8F1020', '#430710', '#1D0306'),
-    ('#7A0D1A', '#380509', '#170205'),
-]
+# title bubbles: each panel gets its own shade of the theme's accent
 TITLE_BY_NAME = {'Minimap': 0, 'Setup': 1, 'Live': 2, 'Attack speed': 3, 'Activity log': 4,
                  'Controls': 0, 'Keybindings': 1, 'Pets': 3, 'Item Buffs': 2}
 
@@ -88,7 +80,7 @@ def heading_image(text, size, fill, shadow=None):
 
 
 def _rgb(hex_color):
-    h = hex_color.lstrip('#')
+    h = {'white': 'ffffff', 'black': '000000'}.get(hex_color, hex_color).lstrip('#')
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
@@ -103,7 +95,7 @@ def mix(a, b, t):
 
 
 def lighten(c, t=0.2):
-    return mix(c, '#E0584C', t)       # towards a warm red highlight, never a pink one
+    return mix(c, HIGHLIGHT, t)       # towards the theme's highlight color
 
 
 def darken(c, t=0.2):
@@ -207,7 +199,7 @@ def panel_image(w, h, radius=20, header=46):
             del _images[k]
     W, H = w * S, h * S
     body = Image.new('RGBA', (W, H), _rgb(CARD) + (255,))
-    top, bot = np.array(_rgb('#170708'), np.float32), np.array(_rgb(CARD), np.float32)
+    top, bot = np.array(_rgb(mix(CARD, RUBY, 0.06)), np.float32), np.array(_rgb(CARD), np.float32)
     n = min(header * S, H)
     f = np.linspace(1, 0, n, dtype=np.float32)[:, None, None]
     strip = np.broadcast_to((bot * (1 - f) + top * f).astype(np.uint8), (n, W, 3))
@@ -311,12 +303,7 @@ class CrystalButton(tk.Canvas):
 
     kinds: primary (bright ruby), dark (deep ruby), soft (smoked glass), success (green)."""
 
-    KINDS = {
-        'primary': ('#B3162A', '#580811', '#B43B48', 'white', False),
-        'dark': ('#7C0F1B', '#2C0409', '#8A2230', 'white', False),
-        'soft': ('#240F12', '#0F0607', '#5A1F27', '#F0D6D2', True),
-        'success': ('#6EDDA0', '#2EAD6B', '#1B7F4E', 'white', False),
-    }
+    KINDS = {}                # filled in by apply_palette() from the active theme
 
     def __init__(self, parent, text='', command=None, kind='primary', width=None, height=34,
                  size=10, **kwargs):
@@ -412,7 +399,7 @@ class PillLabel(tk.Canvas):
         if index is None:
             index = TITLE_BY_NAME.get(text, 0)
         top, bottom, rim = TITLE_REDS[index % len(TITLE_REDS)]
-        label = heading_image(text, 16, '#FFF1EE', shadow=darken(bottom, 0.5))       # Bubblegum Sans
+        label = heading_image(text, 16, BTN_LABEL, shadow=darken(bottom, 0.5))       # Bubblegum Sans
         font = bold_font(10)
         w, h = (label.width() if label else font.measure(text)) + 54, 28
         super().__init__(parent, width=w, height=h + 3, bg=bg_of(parent), bd=0, highlightthickness=0, **kwargs)
@@ -422,17 +409,13 @@ class PillLabel(tk.Canvas):
             self.create_image(w / 2, h / 2 + 1, image=label)
         else:
             self.create_text(w / 2, h / 2 + 1, text=text, font=font, fill=darken(bottom, 0.5))
-            self.create_text(w / 2, h / 2, text=text, font=font, fill='#FFF1EE')
+            self.create_text(w / 2, h / 2, text=text, font=font, fill=BTN_LABEL)
 
 
 class StatusChip(tk.Canvas):
     """A small glass light with a label, e.g. RUNNING / STOPPED. A status, not a button."""
 
-    KINDS = {
-        'on': ('#6EDDA0', '#2EAD6B', '#1B7F4E', 'white', 'white'),
-        'off': ('#240F12', '#0F0607', '#5A1F27', '#E9CDCA', RUBY_LIGHT),
-        'warn': ('#FFD27A', '#F0A020', '#B87500', 'white', 'white'),
-    }
+    KINDS = {}                # filled in by apply_palette() from the active theme
 
     def __init__(self, parent, text='', kind='off', width=130, **kwargs):
         self._bw, self._bh = width, 30
@@ -474,7 +457,7 @@ class Slot(tk.Canvas):
         self._refresh()
 
     def _hover(self, on):
-        self.itemconfigure(self._img, image=rounded_image(self._bw, self._bh, '#1A080B' if on else INSET,
+        self.itemconfigure(self._img, image=rounded_image(self._bw, self._bh, FIELD if on else INSET,
                                                           RUBY_LIGHT if on else BORDER))
         self.itemconfigure(self._arrow, fill=TEXT if on else MUTED)
 
@@ -631,17 +614,17 @@ class InfoTip(tk.Canvas):
         self._text = text
         self._tip = None
         self._after = None
-        self._circle = self.create_oval(2, 2, size - 2, size - 2, fill='#1D0A10', outline=RUBY_LIGHT, width=1.4)
-        self.create_text(size / 2, size / 2 + 0.5, text='i', fill='#FFB0BF', font=bold_font(9))
+        self._circle = self.create_oval(2, 2, size - 2, size - 2, fill=TIP_BG, outline=RUBY_LIGHT, width=1.4)
+        self.create_text(size / 2, size / 2 + 0.5, text='i', fill=TIP_FG, font=bold_font(9))
         self.bind('<Enter>', self._enter)
         self.bind('<Leave>', self._leave)
 
     def _enter(self, _):
-        self.itemconfigure(self._circle, fill='#3A0F1A')
+        self.itemconfigure(self._circle, fill=TIP_HOVER)
         self._after = self.after(180, self._show)
 
     def _leave(self, _):
-        self.itemconfigure(self._circle, fill='#1D0A10')
+        self.itemconfigure(self._circle, fill=TIP_BG)
         if self._after is not None:
             self.after_cancel(self._after)
             self._after = None
@@ -660,9 +643,9 @@ class InfoTip(tk.Canvas):
             pass
         edge = tk.Frame(tip, bg=RUBY_LIGHT)
         edge.pack()
-        body = tk.Frame(edge, bg='#17080D')
+        body = tk.Frame(edge, bg=TIP_BODY)
         body.pack(padx=1, pady=1)
-        tk.Label(body, text=self._text, justify='left', wraplength=300, bg='#17080D', fg=TEXT,
+        tk.Label(body, text=self._text, justify='left', wraplength=300, bg=TIP_BODY, fg=TEXT,
                  font=bold_font(9), padx=12, pady=9).pack()
         tip.update_idletasks()
         w, h = tip.winfo_reqwidth(), tip.winfo_reqheight()
@@ -765,23 +748,23 @@ def apply_theme(root):
     style.configure('TNotebook', background=BG, borderwidth=0, tabmargins=0, padding=0)
     style.layout('TNotebook.Tab', [])                         # the glass buttons replace the tab strip
     style.configure('TCheckbutton', background=CARD, foreground=TEXT, focuscolor=CARD,
-                    indicatorbackground=INSET, indicatorforeground='white', indicatorrelief='flat',
+                    indicatorbackground=INSET, indicatorforeground=ON_ACCENT, indicatorrelief='flat',
                     bordercolor=RIM, lightcolor=INSET, darkcolor=INSET)
     style.map('TCheckbutton', background=[('active', CARD)], foreground=[('active', RUBY_LIGHT)],
-              indicatorbackground=[('selected', RUBY), ('active', '#240F12')])
+              indicatorbackground=[('selected', RUBY), ('active', SURFACE)])
     style.configure('TRadiobutton', background=CARD, foreground=TEXT, focuscolor=CARD,
-                    indicatorbackground=INSET, indicatorforeground='white')
+                    indicatorbackground=INSET, indicatorforeground=ON_ACCENT)
     style.map('TRadiobutton', background=[('active', CARD)], foreground=[('active', RUBY_LIGHT)],
               indicatorbackground=[('selected', RUBY)])
-    style.configure('TCombobox', fieldbackground=INSET, background='#240F12', foreground=TEXT,
+    style.configure('TCombobox', fieldbackground=INSET, background=SURFACE, foreground=TEXT,
                     arrowcolor=RUBY_LIGHT, bordercolor=RIM, lightcolor=INSET, darkcolor=INSET)
     style.map('TCombobox', fieldbackground=[('readonly', INSET)], foreground=[('readonly', TEXT)],
               selectbackground=[('readonly', INSET)], selectforeground=[('readonly', TEXT)])
-    style.configure('TMenubutton', background='#240F12', foreground=TEXT, arrowcolor=RUBY_LIGHT,
-                    bordercolor=RIM, lightcolor='#240F12', darkcolor='#240F12', padding=(8, 3))
-    style.map('TMenubutton', background=[('active', '#3A1218')])
-    style.configure('TScrollbar', background='#3A0D13', troughcolor=INSET, bordercolor=INSET,
-                    arrowcolor=RUBY_LIGHT, lightcolor='#3A0D13', darkcolor='#3A0D13', gripcount=0)
+    style.configure('TMenubutton', background=SURFACE, foreground=TEXT, arrowcolor=RUBY_LIGHT,
+                    bordercolor=RIM, lightcolor=SURFACE, darkcolor=SURFACE, padding=(8, 3))
+    style.map('TMenubutton', background=[('active', SURFACE_HI)])
+    style.configure('TScrollbar', background=SCROLL, troughcolor=INSET, bordercolor=INSET,
+                    arrowcolor=RUBY_LIGHT, lightcolor=SCROLL, darkcolor=SCROLL, gripcount=0)
     style.map('TScrollbar', background=[('active', RUBY_DARK), ('pressed', RUBY)])
 
     add = root.option_add
@@ -798,10 +781,10 @@ def apply_theme(root):
         add(f'*{kind}.highlightColor', RUBY)
         add(f'*{kind}.insertBackground', RUBY_LIGHT)
         add(f'*{kind}.selectBackground', RUBY)
-        add(f'*{kind}.selectForeground', 'white')
-        add(f'*{kind}.disabledBackground', '#0B0405')
+        add(f'*{kind}.selectForeground', ON_ACCENT)
+        add(f'*{kind}.disabledBackground', DEEP)
         add(f'*{kind}.disabledForeground', MUTED)
-        add(f'*{kind}.readonlyBackground', '#0B0405')
+        add(f'*{kind}.readonlyBackground', DEEP)
     for kind in ('Listbox', 'Text'):
         add(f'*{kind}.background', INSET)
         add(f'*{kind}.foreground', TEXT)
@@ -810,7 +793,7 @@ def apply_theme(root):
         add(f'*{kind}.highlightBackground', BORDER)
         add(f'*{kind}.highlightColor', RUBY)
         add(f'*{kind}.selectBackground', RUBY)
-        add(f'*{kind}.selectForeground', 'white')
+        add(f'*{kind}.selectForeground', ON_ACCENT)
         add(f'*{kind}.borderWidth', 0)
     for kind in ('Checkbutton', 'Radiobutton'):
         add(f'*{kind}.background', CARD)
@@ -820,11 +803,189 @@ def apply_theme(root):
         add(f'*{kind}.selectColor', INSET)
         add(f'*{kind}.highlightThickness', 0)
         add(f'*{kind}.borderWidth', 0)
-    add('*Menu.background', '#0E0507')
+    add('*Menu.background', MENU_BG)
     add('*Menu.foreground', TEXT)
     add('*Menu.activeBackground', RUBY)
-    add('*Menu.activeForeground', 'white')
+    add('*Menu.activeForeground', ON_ACCENT)
     add('*Menu.relief', 'flat')
     add('*Menu.borderWidth', 1)
 
     _dark_title_bar(root)
+
+
+# ---- themes --------------------------------------------------------------------------------------
+# Each theme is just a handful of colors; everything else (buttons, panel headers, tips, scrollbars...)
+# is worked out from them in apply_palette(). To add your own theme, copy one entry and change the colors.
+#   bg      the window behind everything          card    panel bodies
+#   inset   sunken boxes (values, log, lists)     border  thin outline of sunken boxes
+#   rim     glass rim of panels                   accent  button color (mid tone, text sits on it)
+#   accent_light  bright accent used for text accents and hover outlines
+#   text / muted  normal and dimmed text
+THEMES = {
+    'Ruby': dict(
+        bg='#000000', card='#0C0506', inset='#050203', border='#2B1014', rim='#6B1822',
+        accent='#A5111F', accent_light='#D12B39', text='#F2E6E4', muted='#A8918F',
+        # the original look, kept exactly
+        surface='#240F12', surface_hi='#3A1218', scroll='#3A0D13', field='#1A080B', deep='#0B0405',
+        menu_bg='#0E0507', tip_bg='#1D0A10', tip_hover='#3A0F1A', tip_fg='#FFB0BF', tip_body='#17080D',
+        btn_label='#FFF1EE', title_shadow='#2A0509', highlight='#E0584C', on_accent='#FFFFFF',
+        log_fg='#F3D4D0', log_warn='#FFC857', log_good='#7BE0A4', log_info='#F28B82', log_dim='#A68A88',
+        kinds=dict(primary=('#B3162A', '#580811', '#B43B48', 'white', False),
+                   dark=('#7C0F1B', '#2C0409', '#8A2230', 'white', False),
+                   soft=('#240F12', '#0F0607', '#5A1F27', '#F0D6D2', True)),
+        off_fg='#E9CDCA',
+        titles=[('#B3182A', '#5E0A14', '#2A0509'), ('#A01323', '#500811', '#240408'),
+                ('#C21F30', '#6B0B17', '#300509'), ('#8F1020', '#430710', '#1D0306'),
+                ('#7A0D1A', '#380509', '#170205')]),
+    'Tokyo Night': dict(
+        bg='#0f1017', card='#1a1b26', inset='#12131c', border='#292e42', rim='#3d59a1',
+        accent='#3d59a1', accent_light='#7aa2f7', text='#c0caf5', muted='#8089b3'),
+    'Catppuccin': dict(
+        bg='#0b0b12', card='#181825', inset='#11111b', border='#313244', rim='#6c5aa8',
+        accent='#7b5fc4', accent_light='#cba6f7', text='#cdd6f4', muted='#9399b2'),
+    'Dracula': dict(
+        bg='#16171e', card='#282a36', inset='#1d1e27', border='#44475a', rim='#6272a4',
+        accent='#7e57c9', accent_light='#bd93f9', text='#f8f8f2', muted='#a6aed0'),
+    'Nord': dict(
+        bg='#1c2028', card='#2e3440', inset='#232831', border='#3b4252', rim='#5e81ac',
+        accent='#4c6f99', accent_light='#88c0d0', text='#eceff4', muted='#a9b4c6'),
+    'Gruvbox': dict(
+        bg='#141617', card='#282828', inset='#1d2021', border='#3c3836', rim='#7c6f64',
+        accent='#b4531a', accent_light='#fe8019', text='#ebdbb2', muted='#a89984'),
+    'Rose Pine': dict(
+        bg='#0f0d17', card='#191724', inset='#13111c', border='#26233a', rim='#6e6a86',
+        accent='#a8496a', accent_light='#ebbcba', text='#e0def4', muted='#a09cb8'),
+    'Synthwave': dict(
+        bg='#120d1a', card='#241b2f', inset='#1a1324', border='#3a2c52', rim='#8a3fa8',
+        accent='#c42d92', accent_light='#ff7edb', text='#f6e7ff', muted='#bba6d8'),
+    'Ocean': dict(
+        bg='#02060b', card='#08111a', inset='#040a10', border='#12283a', rim='#1f6a8c',
+        accent='#0d7aa3', accent_light='#4cc9f0', text='#e2f1f8', muted='#90b3c6'),
+    'Amethyst': dict(
+        bg='#050308', card='#0d0813', inset='#07040b', border='#261640', rim='#6a35ad',
+        accent='#7a2fd0', accent_light='#b987ff', text='#efe7fa', muted='#ad9dc8'),
+    'Graphite': dict(
+        bg='#0a0b0d', card='#16181c', inset='#101215', border='#2a2e35', rim='#5b6471',
+        accent='#4f5b6b', accent_light='#9fb3c8', text='#e6e9ee', muted='#98a1ad'),
+}
+DEFAULT_THEME = 'Ruby'
+current_theme = DEFAULT_THEME
+
+
+def _lum(c):
+    def f(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = _rgb(c)
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def contrast(a, b):
+    """WCAG contrast ratio between two colors (1 = identical, 21 = black on white)."""
+    la, lb = _lum(a), _lum(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _readable_on(*backgrounds):
+    """White or near-black, whichever reads better on the average of these colors."""
+    avg = backgrounds[0]
+    for i, c in enumerate(backgrounds[1:], 2):
+        avg = mix(avg, c, 1.0 / i)
+    return '#FFFFFF' if contrast('#FFFFFF', avg) >= contrast('#0B0B10', avg) else '#0B0B10'
+
+
+def _scaled(c, ratio):
+    r, g, b = _rgb(c)
+    return _hex([min(255, v * ratio) for v in (r, g, b)])
+
+
+def build_palette(name):
+    """The full set of colors for a theme: the chosen ones plus everything worked out from them."""
+    p = THEMES.get(name) or THEMES[DEFAULT_THEME]
+    bg, card, inset, border, rim = p['bg'], p['card'], p['inset'], p['border'], p['rim']
+    acc, accl, text, muted = p['accent'], p['accent_light'], p['text'], p['muted']
+    out = dict(bg=bg, card=card, inset=inset, border=border, rim=rim, accent=acc, accent_light=accl,
+               accent_dark=darken(acc, 0.55), text=text, muted=muted)
+    d = lambda key, default: p.get(key) or default
+    out['surface'] = d('surface', mix(card, acc, 0.18))
+    out['surface_hi'] = d('surface_hi', mix(card, acc, 0.30))
+    out['scroll'] = d('scroll', mix(card, acc, 0.26))
+    out['field'] = d('field', mix(inset, acc, 0.12))
+    out['deep'] = d('deep', mix(inset, card, 0.5))
+    out['menu_bg'] = d('menu_bg', mix(card, bg, 0.35))
+    out['tip_bg'] = d('tip_bg', mix(card, acc, 0.22))
+    out['tip_hover'] = d('tip_hover', mix(card, acc, 0.42))
+    out['tip_fg'] = d('tip_fg', mix(accl, '#FFFFFF', 0.35))
+    out['tip_body'] = d('tip_body', mix(card, bg, 0.3))
+    out['highlight'] = d('highlight', mix(accl, '#FFFFFF', 0.3))
+    out['title_shadow'] = d('title_shadow', darken(acc, 0.85))
+    out['log_fg'] = d('log_fg', mix(text, accl, 0.1))
+    out['log_warn'] = d('log_warn', '#FFC857')
+    out['log_good'] = d('log_good', '#7BE0A4')
+    out['log_info'] = d('log_info', mix(accl, '#FFFFFF', 0.2))
+    out['log_dim'] = d('log_dim', muted)
+    # text on a selected item / on the accent color
+    out['on_accent'] = d('on_accent', _readable_on(acc))
+
+    kinds = p.get('kinds', {})
+    ptop, pbot = mix(acc, '#FFFFFF', 0.07), mix(acc, '#000000', 0.62)
+    out['primary'] = kinds.get('primary') or (ptop, pbot, mix(acc, '#FFFFFF', 0.30), _readable_on(ptop, pbot), False)
+    dtop, dbot = mix(acc, '#000000', 0.22), mix(acc, '#000000', 0.80)
+    out['dark'] = kinds.get('dark') or (dtop, dbot, mix(acc, '#FFFFFF', 0.12), _readable_on(dtop, dbot), False)
+    stop, sbot = out['surface'], mix(inset, card, 0.5)
+    out['soft'] = kinds.get('soft') or (stop, sbot, mix(border, acc, 0.45), mix(text, accl, 0.1), True)
+    out['off_fg'] = d('off_fg', mix(text, muted, 0.25))
+
+    ratios = [1.09, 0.97, 1.18, 0.87, 0.74]
+    titles = p.get('titles') or [(_scaled(acc, r), darken(_scaled(acc, r), 0.54), darken(_scaled(acc, r), 0.8))
+                                 for r in ratios]
+    out['titles'] = titles
+    out['btn_label'] = d('btn_label', _readable_on(*[t[0] for t in titles], *[t[1] for t in titles]))
+    return out
+
+
+def apply_palette(name):
+    """Makes `name` the active theme. Must run before any widget is created."""
+    global BG, CARD, INSET, BORDER, RIM, RUBY, RUBY_LIGHT, RUBY_DARK, TEXT, WINE, MUTED, LOG_BG, LOG_FG
+    global SURFACE, SURFACE_HI, SCROLL, FIELD, DEEP, MENU_BG, TIP_BG, TIP_HOVER, TIP_FG, TIP_BODY
+    global ON_ACCENT, BTN_LABEL, TITLE_SHADOW, LOG_WARN, LOG_GOOD, LOG_INFO, LOG_DIM, HIGHLIGHT
+    global current_theme
+    if name not in THEMES:
+        name = DEFAULT_THEME
+    current_theme = name
+    p = build_palette(name)
+    BG, CARD, INSET, BORDER, RIM = p['bg'], p['card'], p['inset'], p['border'], p['rim']
+    RUBY, RUBY_LIGHT, RUBY_DARK = p['accent'], p['accent_light'], p['accent_dark']
+    TEXT = WINE = p['text']
+    MUTED = p['muted']
+    LOG_BG, LOG_FG = INSET, p['log_fg']
+    SURFACE, SURFACE_HI, SCROLL, FIELD, DEEP = p['surface'], p['surface_hi'], p['scroll'], p['field'], p['deep']
+    MENU_BG = p['menu_bg']
+    TIP_BG, TIP_HOVER, TIP_FG, TIP_BODY = p['tip_bg'], p['tip_hover'], p['tip_fg'], p['tip_body']
+    ON_ACCENT, BTN_LABEL, TITLE_SHADOW = p['on_accent'], p['btn_label'], p['title_shadow']
+    LOG_WARN, LOG_GOOD, LOG_INFO, LOG_DIM = p['log_warn'], p['log_good'], p['log_info'], p['log_dim']
+    HIGHLIGHT = p['highlight']
+    TITLE_REDS[:] = p['titles']
+    CrystalButton.KINDS.clear()
+    CrystalButton.KINDS.update(
+        primary=p['primary'], dark=p['dark'], soft=p['soft'],
+        success=('#6EDDA0', '#2EAD6B', '#1B7F4E', 'white', False))
+    StatusChip.KINDS.clear()
+    StatusChip.KINDS.update(
+        on=('#6EDDA0', '#2EAD6B', '#1B7F4E', 'white', 'white'),
+        off=(p['soft'][0], p['soft'][1], p['soft'][2], p['off_fg'], RUBY_LIGHT),
+        warn=('#FFD27A', '#F0A020', '#B87500', 'white', 'white'))
+    _images.clear()
+    return name
+
+
+def _saved_theme():
+    try:
+        from src.common import prefs
+        return prefs.get('theme', DEFAULT_THEME)
+    except Exception:
+        return DEFAULT_THEME
+
+
+apply_palette(_saved_theme())

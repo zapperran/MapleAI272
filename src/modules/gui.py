@@ -33,7 +33,7 @@ class GUI:
         # Initialize GUI variables
         self.routine_var = tk.StringVar()
 
-        # Build the GUI. The File / Update menus open from glass buttons (no white Windows menu bar).
+        # Build the GUI. The File / Update / Theme menus open from glass buttons (no white Windows menu bar).
         self.menu = Menu(self.root)
 
         top = tk.Frame(self.root, bg=theme.BG)
@@ -42,6 +42,7 @@ class GUI:
         self.tabs = theme.PillTabs(top, self.navigation, extras=[
             ('File', lambda b: self._open_menu(b, self.menu.file)),
             ('Update', lambda b: self._open_menu(b, self.menu.update)),
+            ('Theme', lambda b: self._open_menu(b, self.menu.theme)),
         ])
         self.tabs.pack(side=tk.LEFT)
 

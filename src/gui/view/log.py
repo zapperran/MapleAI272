@@ -31,10 +31,10 @@ class ActivityLog(LabelFrame):
                             highlightthickness=0, yscrollcommand=self.scroll.set)
         self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.scroll.config(command=self.text.yview)
-        self.text.tag_config('warn', foreground='#FFC857')
-        self.text.tag_config('good', foreground='#7BE0A4')
-        self.text.tag_config('info', foreground='#F28B82')
-        self.text.tag_config('dim', foreground='#A68A88')
+        self.text.tag_config('warn', foreground=theme.LOG_WARN)
+        self.text.tag_config('good', foreground=theme.LOG_GOOD)
+        self.text.tag_config('info', foreground=theme.LOG_INFO)
+        self.text.tag_config('dim', foreground=theme.LOG_DIM)
         self._last = 0
         self._pinned = True                  # follow the newest line until the user scrolls up
         for seq in ('<MouseWheel>', '<Button-4>', '<Button-5>', '<ButtonRelease-1>', '<KeyRelease>'):

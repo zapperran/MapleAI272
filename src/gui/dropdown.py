@@ -35,7 +35,7 @@ class DropdownPopup:
         row.pack(fill='both', expand=True, padx=2, pady=2)
         self.rows = min(max_rows, max(3, len(self.items) + (1 if extra else 0)))
         self.list = tk.Listbox(row, height=self.rows, font=theme.bold_font(9), bg=theme.INSET, fg=theme.TEXT,
-                               selectbackground=theme.RUBY, selectforeground='#FFFFFF', activestyle='none',
+                               selectbackground=theme.RUBY, selectforeground=theme.ON_ACCENT, activestyle='none',
                                relief='flat', highlightthickness=0, borderwidth=0, exportselection=False)
         bar = ttk.Scrollbar(row, orient='vertical', command=self.list.yview)
         self.list.configure(yscrollcommand=bar.set)
