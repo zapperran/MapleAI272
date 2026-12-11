@@ -23,8 +23,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 REMOTE, BRANCH = 'origin', 'main'
 
 # Never uploaded: keys, logs and screenshots. Added to .gitignore before every Push.
+# The 'resources' folder is yours (routines, layouts, saved keys) so it stays private, except the class books.
 IGNORED = ['.env', 'mapleai.log', 'failed_detections/', 'debug_capture_*.png', 'rune_try_*.png',
-           'rune_last_sent.png', 'resources/', '__pycache__/', '*.pyc']
+           'rune_last_sent.png', '__pycache__/', '*.pyc', 'resources/*', '!resources/command_books/']
+OBSOLETE = ['resources/']          # an older rule that hid the class books too
 
 NOT_A_REPO = ("This folder isn't linked to a GitHub repo yet.\n\n"
               "In PowerShell, from this folder, run:\n"
@@ -115,6 +117,10 @@ def rebuild(repo):
 def _ensure_ignored(root):
     path = os.path.join(root, '.gitignore')
     have = open(path).read().splitlines() if os.path.isfile(path) else []
+    if any(line.strip() in OBSOLETE for line in have):
+        have = [line for line in have if line.strip() not in OBSOLETE]
+        with open(path, 'w') as f:
+            f.write('\n'.join(have) + '\n')
     missing = [p for p in IGNORED if p not in have]
     if missing:
         with open(path, 'a') as f:
@@ -123,6 +129,9 @@ def _ensure_ignored(root):
 
 def push(repo, root=None):
     """Commit everything that changed (except the ignored files) and upload it."""
+    if os.path.isdir(os.path.join(root or ROOT, 'resources', '.git')):
+        raise RuntimeError("The 'resources' folder is still its own Git repo, so Git can't upload the class books in it.\n\n"
+                           "Close MapleAI, run  python tools/remove_unused.py  once, and then press Push again.")
     _ensure_ignored(root or ROOT)
     _fetch(repo)
     if _count(repo, 'HEAD..%s/%s' % (REMOTE, BRANCH)) > 0:

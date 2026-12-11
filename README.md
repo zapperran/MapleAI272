@@ -1,207 +1,94 @@
-<h1 align="center">
-  MapleAI
-</h1>
+# MapleAI
 
-MapleAI is an intelligent Python AI that plays MapleStory, a 2D side-scrolling MMORPG, using simulated key presses, TensorFlow machine learning, OpenCV template matching, and other computer vision techniques.
+MapleAI is a Windows bot for MapleStory private servers. It reads the game screen, finds your character on the
+minimap, and plays by pressing keys, following a route of points that you set for each map. It began as a fork of
+[Auto Maple](https://github.com/tanjeffreyz02/auto-maple) and has been reworked a lot since.
 
-Community-created resources, such as **command books** for each class and **routines** for each map, can be found in the **[resources repository](https://github.com/GeoSkiis/auto-maple-resources)**.
+> It only presses keys and reads pixels; it never touches the game's memory. Whether a server allows bots is up to
+> that server. Use it at your own risk.
 
-<br>
+## What it does
 
+- **Follows a route.** You place points on the minimap. At each point the bot fights, then heads for the next one.
+  The visiting order is shuffled each round, so it doesn't just ping-pong between the same two spots.
+- **Fights with chains.** A background loop presses your main attack skills back to back while you travel and fight,
+  and your cooldown skills are cast as soon as they are ready. Key presses are throttled, with random hold and gap
+  times and a hard limit per second (Careful 6, Balanced 7 or Fast 9 presses a second).
+- **Moves quickly.** It uses flash jump (a double jump, with Up held to go higher) or, for classes that teleport,
+  Teleport. Rope Lift is used when a class has it, and flash jump with Up is the fallback.
+- **Handles runes.** It reads the minimap for a rune, and as soon as one shows up it stops all attacking, walks to
+  the rune, lines up with it, presses your Interact key and enters the arrows. The arrow solver runs on your own PC
+  from a screenshot. There is no online service, no API key and no `.env` file.
+- **Works for many classes.** There is a command book for every class on [Grandis Library](https://www.grandislibrary.com/classes),
+  with the damaging active skills of each job, including V and HEXA versions. Open **Settings > Skills** to add or
+  remove skills, change their keys, cooldowns and roles, or clear a key you don't use.
+- **Remembers things.** Your points are saved per map, along with your last command book and minimap, your skill
+  list and your key bindings. They are all there again the next time you start.
+- **Plays sounds.** One sound when it starts, another when it stops and another when a rune appears.
 
-<h2 align="center">
-  Minimap
-</h2>
+## The window
 
-<table align="center" border="0">
-  <tr>
-    <td>
-MapleAI uses <b>OpenCV template matching</b> to determine the bounds of the minimap as well as the various elements within it, allowing it to accurately track the player's in-game position. If <code>record_layout</code> is set to <code>True</code>, MapleAI will record the player's previous positions in a <b>quadtree-based</b> Layout object, which is periodically saved to a file in the "layouts" directory. Every time a new routine is loaded, its corresponding layout file, if it exists, will also be loaded. This Layout object uses the <b>A* search algorithm</b> on its stored points to calculate the shortest path from the player to any target location, which can dramatically improve the accuracy and speed at which routines are executed.
-    </td>
-    <td align="center" width="400px">
-      <img align="center" src="https://user-images.githubusercontent.com/69165598/123177212-b16f0700-d439-11eb-8a21-8b414273f1e1.gif"/>
-    </td>
-  </tr>
-</table>
+- **View:** Start/Stop, a live minimap, the character's position, what it is heading for, rune status, uptime and
+  runes solved, the attack speed presets, a *Chain skills while moving* tick box and an activity log.
+- **Edit:** the routine (points and their commands), an editor for the selected point, a larger minimap, the
+  current position and a list of recorded positions. Recording a position can add it to the routine for you.
+- **Settings:** the controls (Start/stop, Reload routine, Record position, Interact), your in-game key bindings,
+  item buffs, pets and the skills table.
+- **File:** load a command book, a routine or a minimap. **Update:** keep this folder in sync with your GitHub repo.
 
-<br>
+## Setting it up
 
+1. Install **Python 3.10** for Windows, then in this folder run `pip install -r requirements.txt`.
+2. Run `python setup.py` once. It puts a **MapleAI** shortcut on your desktop that starts the bot as administrator.
+   Or run `python main.py` yourself from this folder in an administrator terminal.
+3. In MapleStory, make sure the minimap is showing in the top-left of the game and nothing covers it (this includes
+   the MapleAI window). It also helps to hide damage numbers, so nothing covers the rune arrows.
+4. Pick your class under **Command Book** in the View tab. Then open **Settings > Skills** and give each skill you
+   use the same key it has in the game. Skills with no key are never pressed. Set **Interact** to your NPC/Gather
+   key. The bot can't press Alt, so use a normal key for it.
+5. Place your points (see below). Press **Start** (or Insert), with the game window in front.
 
+## Placing points
 
+Move your character to a spot, press the **Record position** key (F7 by default) and a point is added at that
+spot. Use points on the platforms you want to hunt on, in a loop. Selecting a point in the Edit tab shows its
+details and lets you change them. The Minimap dropdown in the View tab is optional: if you pick a minimap picture
+from `assets/minimaps` and have no points, the bot builds a rough set of waypoints from it. Points you place
+yourself are always used first.
 
+## Keeping it up to date
 
+**Update > MapleAI on GitHub** shows what has changed here and on GitHub.
+- **Refresh** checks again, **Update** downloads newer changes and keeps your edits on top.
+- **Push** uploads your changes (class books included). It never uploads `.env`, logs, screenshots or the rest of
+  your `resources` folder (routines, layouts, saved keys).
+- **Rebuild** makes this folder match GitHub exactly. It erases your edits to tracked files, so it asks first.
 
+## Command books
 
+Each class has a Python file in `resources/command_books`. They are generated from `tools/class_data.py` by
+`tools/make_books.py`, and Thunder Breaker's book is written by hand. You can drop your own book into the folder and
+it appears in the dropdown. The first lines of each file hold the skills, and the skills table in Settings changes them
+without touching the file.
 
-<h2 align="center">
-  Command Books
-</h2>
+Things to know:
+- Every key starts empty (except Jump on space and Teleport on `a`), so set yours before the first run.
+- Some cooldowns are estimates. They are marked `# estimate` in the book, and you can change any cooldown in Settings.
+- Blaze Wizard, Beast Tamer, Kinesis, Lara, Bishop, Fire/Poison and Ice/Lightning use Teleport. Everyone else uses
+  flash jump.
 
-<p align="center">
-  <img src="https://user-images.githubusercontent.com/69165598/123372905-502e5d00-d539-11eb-81c2-46b8bbf929cc.gif" width="100%"/>
-  <br>
-  <sub>
-    The above video shows MapleAI consistently performing a mechanically advanced ability combination.
-  </sub>
-</p>
-  
-<table align="center" border="0">
-  <tr>
-    <td width="100%">
-Designed with modularity in mind, MapleAI can operate any character in the game as long as it is provided with a list of in-game actions, or a "command book". A command book is a Python file that contains multiple classes, one for each in-game ability, that tells the program what keys it should press and when to press them. Once a command book is imported, its classes are automatically compiled into a dictionary that MapleAI can then use to interpret commands within routines. Commands have access to all of MapleAI's global variables, which can allow them to actively change their behavior based on the player's position and the state of the game.
-    </td>
-  </tr>
-</table>
-  
-<br>
+## Known limits
 
+- It does not look for monsters. It fights wherever its route takes it, so points on busy platforms matter.
+- It can only find the minimap at the top-left of the game, and only while a map is showing (not the login screen).
+- Windows only, and the game should be running in a normal window with a fixed size.
+- Rune solving is read from the screen, so anything drawn over the four arrows can make it fail. It saves a copy
+  of those frames in `failed_detections` so you can look at them.
+- If a key press doesn't reach the game, start the bot as administrator.
 
+## Folders
 
+- `src/` the bot and window code. `assets/` pictures, sounds and fonts. `tools/` the book generator.
+- `resources/` command books, routines, layouts and saved keys. `.settings/` saved choices (not uploaded).
 
-
-
-
-<h2 align="center">
-  Routines
-</h2>
-
-<table align="center" border="0">
-  <tr>
-    <td width="350px">
-      <p align="center">
-        <img src="https://user-images.githubusercontent.com/69165598/150469699-d8a94ab4-7d70-49c3-8736-a9018996f39a.png"/>
-        <br>
-        <sub>
-          Click <a href="https://github.com/GeoSkiis/auto-maple/blob/f13d87c98e9344e0a4fa5c6f85ffb7e66860afc0/routines/dcup2.csv">here</a> to view the entire routine.
-        </sub>
-      </p>
-    </td>
-    <td>
-A routine is a user-created CSV file that tells MapleAI where to move and what commands to use at each location. A custom compiler within MapleAI parses through the selected routine and converts it into a list of <code>Component</code> objects that can then be executed by the program. An error message is printed for every line that contains invalid parameters, and those lines are ignored during the conversion. 
-<br><br>
-Below is a summary of the most commonly used routine components:
-<ul>
-  <li>
-    <b><code>Point</code></b> stores the commands directly below it and will execute them in that order once the character is within <code>move_tolerance</code> of the specified location. There are also a couple optional keyword arguments:
-    <ul>
-      <li>
-        <code>adjust</code> fine-tunes the character's position to be within <code>adjust_tolerance</code> of the target location before executing any commands.
-      </li>
-      <li>
-        <code>frequency</code> tells the Point how often to execute. If set to N, this Point will execute once every N iterations.
-      </li>
-      <li>
-        <code>skip</code> tells the Point whether to run on the first iteration or not. If set to True and frequency is N, this Point will execute on the N-1th iteration.
-      </li>
-    </ul>
-  </li>
-  <li>
-    <b><code>Label</code></b> acts as a reference point that can help organize the routine into sections as well as create loops.
-  </li>
-  <li>
-    <b><code>Jump</code></b> jumps to the given label from anywhere in the routine.
-  </li>
-  <li>
-    <b><code>Setting</code></b> updates the specified setting to the given value. It can be placed anywhere in the routine, so different parts of the same routine can have different settings. All editable settings can be found at the bottom of <a href="https://github.com/GeoSkiis/auto-maple/blob/v2/settings.py">settings.py</a>.
-  </li>
-</ul>
-    </td>
-  </tr>
-</table>
-
-<br>
-
-
-
-
-
-
-
-
-<h2 align="center">
-  Runes
-</h2>
-
-<p align="center">
-  <img src="https://user-images.githubusercontent.com/69165598/123479558-f61fad00-d5b5-11eb-914c-8f002a96dd62.gif" width="100%"/>
-</p>
-
-<table align="center" border="0">
-  <tr>
-    <td width="100%">
-MapleAI has the ability to automatically solve "runes", or in-game arrow key puzzles, using a proprietary online rune solver API. See the Setup section below for how to sign up.
-    </td>
-  </tr>
-</table>
-
-
-<br>
-
-
-
-
-
-
-
-
-
-<h2 align="center">
-  Video Demonstration
-</h2>
-
-<p align="center">
-  <a href="https://youtu.be/iNj1CWW2--8?si=MA4n6EAHokI9FX8B"><b>Click below to watch the full video</b></a>
-</p>
-
-<p align="center">
-  <a href="https://youtu.be/iNj1CWW2--8?si=MA4n6EAHokI9FX8B">
-    <img src="https://user-images.githubusercontent.com/69165598/123308656-c5b61100-d4d8-11eb-99ac-c465665474b5.gif" width="600px"/>
-  </a>
-</p>
-
-<br>
-
-
-
-<h2 align="center">
-  Setup
-</h2>
-
-<ol>
-  <li>
-    Create an account on <a href="https://rapidapi.com/">RapidAPI</a> and get your RapidAPI key. Then go to the <a href="https://rapidapi.com/ge0403p/api/rune-solver">Rune Solver API</a> page and subscribe to the <b>free tier</b> (required for automatic rune solving).
-  </li>
-  <li>
-    Download and install <a href="https://git-scm.com/download/win">Git</a>.
-    <pre><code>winget install -e --id Git.Git</code></pre>
-  </li>
-  <li>
-    Download and install <a href="https://www.python.org/downloads/">Python3</a> (3.12 is best).
-    <pre><code>winget install -e --id Python.Python.3.12</code></pre>
-  </li>
-  <li>
-    (Optional) Install <a href="https://github.com/UB-Mannheim/tesseract/wiki">Tesseract OCR</a> for automatic map detection when using the auto routine. Without it, the bot can still run using the live minimap or a manually selected map.
-    <pre><code>winget install -e UB-Mannheim.TesseractOCR</code></pre>
-  </li>
-  <li>
-    Download and unzip the latest <a href="https://github.com/GeoSkiis/auto-maple/releases">MapleAI release</a>.
-    <pre><code>git clone https://github.com/GeoSkiis/auto-maple</code></pre>
-  </li>
-  <li>
-    In MapleAI's main directory, create a <code>.env</code> file from <code>.env.example</code> and fill in your RapidAPI details (the API URL and proxy secret from the <a href="https://rapidapi.com/ge0403p/api/rune-solver">Rune Solver API</a> page).
-    <pre><code>copy env.example .env</code></pre>
-  </li>
-  <li>
-    Inside MapleAI's main directory, open a command prompt and run:
-    <pre><code>pip install -r requirements.txt</code></pre>
-  </li>
-  <li>
-    Lastly, create a desktop shortcut by running:
-    <pre><code>python setup.py --stay</code></pre>
-    This shortcut uses absolute paths, so feel free to move it wherever you want. However, if you move MapleAI's main directory, you will need to run <code>python setup.py</code> again to generate a new shortcut. To keep the command prompt open after MapleAI closes, run the above command with the <code>--stay</code> flag.
-  </li>
-</ol>
-
-<p>
-  Your command book, routine (including the auto routine), and minimap selection are saved automatically. When you close and reopen MapleAI, your previous selections will already be loaded—no need to pick them again.
-</p>
+Based on Auto Maple by tanjeffreyz02.

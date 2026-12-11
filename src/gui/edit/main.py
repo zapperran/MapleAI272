@@ -7,6 +7,7 @@ from src.routine.components import Point, Command
 from src.gui.edit.minimap import Minimap
 from src.gui.edit.record import Record
 from src.gui.edit.routine import Routine
+from src.gui.view.live import Live
 from src.gui.interfaces import Tab, Frame, LabelFrame
 
 
@@ -14,26 +15,45 @@ class Edit(Tab):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Edit', **kwargs)
 
-        # Fill the window: the Routine and Editor columns share the left, the minimap column is the widest
-        self.columnconfigure(0, weight=0)
-        self.columnconfigure(1, weight=3)
-        self.columnconfigure(2, weight=2)
-        self.columnconfigure(3, weight=5)
-        self.columnconfigure(4, weight=0)
-        self.rowconfigure(0, weight=3)
-        self.rowconfigure(1, weight=2)
-
-        self.minimap = Minimap(self)
-        self.minimap.grid(row=0, column=3, sticky=tk.NSEW, padx=10, pady=10)
-
-        self.record = Record(self)
-        self.record.grid(row=1, column=3, sticky=tk.NSEW, padx=10, pady=10)
+        # Left: a short Routine over the Editor.  Right: a big Minimap, with the live position and the
+        # recorded positions underneath it.
+        self.columnconfigure(0, weight=4, minsize=470)
+        self.columnconfigure(1, weight=5)
+        self.rowconfigure(0, weight=3, uniform='edit')
+        self.rowconfigure(1, weight=3, uniform='edit')
+        self.rowconfigure(2, weight=2, uniform='edit')
 
         self.routine = Routine(self)
-        self.routine.grid(row=0, column=1, rowspan=2, sticky=tk.NSEW, padx=10, pady=10)
+        self.routine.grid(row=0, column=0, sticky=tk.NSEW, padx=10, pady=(10, 5))
 
         self.editor = Editor(self)
-        self.editor.grid(row=0, column=2, rowspan=2, sticky=tk.NSEW, padx=10, pady=10)
+        self.editor.grid(row=1, column=0, rowspan=2, sticky=tk.NSEW, padx=10, pady=(5, 10))
+
+        self.minimap = Minimap(self)
+        self.minimap.grid(row=0, column=1, rowspan=2, sticky=tk.NSEW, padx=10, pady=(10, 5))
+
+        bottom = Frame(self)
+        bottom.grid(row=2, column=1, sticky=tk.NSEW, padx=0, pady=(5, 10))
+        bottom.columnconfigure(0, weight=1, uniform='bottom')
+        bottom.columnconfigure(1, weight=1, uniform='bottom')
+        bottom.rowconfigure(0, weight=1)
+
+        self.live = Live(bottom, rows=('Position', 'Heading to', 'Rune'), title='Position')
+        self.live.grid(row=0, column=0, sticky=tk.NSEW, padx=10)
+
+        self.record = Record(bottom)
+        self.record.grid(row=0, column=1, sticky=tk.NSEW, padx=10)
+
+        self.after(300, self._tick)
+
+    def _tick(self):
+        """Keeps the position card current while this page is showing."""
+        try:
+            if self.winfo_ismapped():
+                self.live.refresh()
+        except Exception:
+            pass
+        self.after(300, self._tick)
 
 
 class Editor(LabelFrame):

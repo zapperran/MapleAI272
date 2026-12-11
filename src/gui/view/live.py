@@ -10,12 +10,12 @@ class Live(LabelFrame):
 
     ROWS = ('Position', 'Heading to', 'Rune', 'Attack', 'Running for', 'Runes solved')
 
-    def __init__(self, parent, **kwargs):
-        super().__init__(parent, 'Live', **kwargs)
+    def __init__(self, parent, rows=None, title='Live', **kwargs):
+        super().__init__(parent, title, **kwargs)
         self.grid_columnconfigure(1, weight=1)
         self.vars = {}
         small = theme.bold_font(9)
-        for row, name in enumerate(self.ROWS):
+        for row, name in enumerate(rows or self.ROWS):
             self.grid_rowconfigure(row, weight=1)
             self.vars[name] = tk.StringVar(value='-')
             tk.Label(self, text=name, font=small, fg=theme.MUTED, bg=theme.CARD, anchor='w') \
@@ -40,7 +40,10 @@ class Live(LabelFrame):
         return f'{h}:{m:02d}:{s:02d}' if h else f'{m}:{s:02d}'
 
     def refresh(self):
-        v = self.vars
+        # Rows this copy doesn't show are simply ignored
+        class _Skip:
+            def set(self, _): pass
+        v = {name: self.vars.get(name, _Skip()) for name in self.ROWS}
         px, py = config.player_pos
         v['Position'].set(f'{px:.3f}, {py:.3f}')
 

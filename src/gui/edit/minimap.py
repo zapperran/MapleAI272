@@ -13,7 +13,7 @@ class Minimap(LabelFrame):
         self.WIDTH = 400
         self.HEIGHT = 300
         self.canvas = tk.Canvas(self, bg='black',
-                                width=self.WIDTH, height=self.HEIGHT,
+                                width=100, height=80,
                                 borderwidth=0, highlightthickness=0)
         self.canvas.pack(expand=True, fill='both', padx=5, pady=5)
         self.container = None
