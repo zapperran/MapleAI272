@@ -1,104 +1,280 @@
-import git
+"""The Update menu: keeps this folder in sync with the MapleAI repo on GitHub.
+
+    Refresh  rescans: what you changed here, and whether GitHub has newer changes
+    Update   downloads GitHub's newer changes and keeps your own edits on top of them
+    Rebuild  makes this folder identical to GitHub (your edits to tracked files are erased)
+    Push     uploads your changes to GitHub
+
+The git work lives in plain functions near the top, so it can be tested without a window.
+"""
+
+import os
+import queue
+import threading
+import datetime
 import tkinter as tk
+import git
 from src.common import config
+from src.gui import theme
 from src.gui.interfaces import MenuBarItem, LabelFrame, Frame
-from tkinter.messagebox import askyesno
+from tkinter.messagebox import askyesno, showinfo, showerror
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+REMOTE, BRANCH = 'origin', 'main'
+
+# Never uploaded: keys, logs and screenshots. Added to .gitignore before every Push.
+IGNORED = ['.env', 'mapleai.log', 'failed_detections/', 'debug_capture_*.png', 'rune_try_*.png',
+           'rune_last_sent.png', 'resources/', '__pycache__/', '*.pyc']
+
+NOT_A_REPO = ("This folder isn't linked to a GitHub repo yet.\n\n"
+              "In PowerShell, from this folder, run:\n"
+              "  git init\n  git add .\n  git commit -m \"MapleAI\"\n  git branch -M main\n"
+              "  git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git\n"
+              "  git push -u origin main")
 
 
+# ---- git operations (no window needed) -------------------------------------------------------
+def open_repo(root=None):
+    """The repo for this folder, or None when it isn't one."""
+    try:
+        return git.Repo(root or ROOT, search_parent_directories=False)
+    except (git.exc.InvalidGitRepositoryError, git.exc.NoSuchPathError):
+        return None
+
+
+def _count(repo, spec):
+    return int(repo.git.rev_list('--count', spec).strip() or 0)
+
+
+def _fetch(repo):
+    repo.git.fetch(REMOTE, BRANCH)
+
+
+def status(repo):
+    """What the Refresh button shows: a summary line and the list of local changes."""
+    info = {'url': '', 'behind': 0, 'ahead': 0, 'changes': [], 'online': True}
+    try:
+        info['url'] = repo.remotes[REMOTE].url
+    except Exception:
+        return dict(info, online=False, note="No remote called '%s'. Link this folder to your GitHub repo first." % REMOTE)
+    try:
+        _fetch(repo)
+        info['behind'] = _count(repo, 'HEAD..%s/%s' % (REMOTE, BRANCH))
+        info['ahead'] = _count(repo, '%s/%s..HEAD' % (REMOTE, BRANCH))
+    except git.exc.GitCommandError:
+        info['online'] = False
+    names = {'M': 'modified', 'A': 'added', 'D': 'deleted', 'R': 'renamed', '?': 'new'}
+    for line in repo.git.status('--porcelain').splitlines():
+        code, path = line[:2].strip(), line[3:]
+        info['changes'].append('%s - %s' % (names.get(code[:1], 'changed'), path))
+    return info
+
+
+def update(repo):
+    """Download GitHub's newer changes and put the user's own edits back on top."""
+    _fetch(repo)
+    behind = _count(repo, 'HEAD..%s/%s' % (REMOTE, BRANCH))
+    if behind == 0:
+        return 'Already up to date.'
+    try:
+        repo.git.pull('--rebase', '--autostash', REMOTE, BRANCH)
+    except git.exc.GitCommandError as e:
+        try:
+            repo.git.rebase('--abort')
+        except git.exc.GitCommandError:
+            pass
+        raise RuntimeError("Couldn't merge GitHub's changes with yours automatically, so nothing was changed.\n"
+                           "Use Rebuild to take GitHub's version (this erases your edits), or push your "
+                           "changes first.\n\n" + str(e.stderr or e).strip()[-400:])
+    return 'Updated (%d new change%s from GitHub). Restart MapleAI to use them.' % (behind, '' if behind == 1 else 's')
+
+
+def rebuild(repo):
+    """Make every tracked file identical to GitHub. Untracked files (logs, screenshots) are left alone."""
+    _fetch(repo)
+    repo.git.reset('--hard', '%s/%s' % (REMOTE, BRANCH))
+    return 'Rebuilt: this folder now matches GitHub. Restart MapleAI to use it.'
+
+
+def _ensure_ignored(root):
+    path = os.path.join(root, '.gitignore')
+    have = open(path).read().splitlines() if os.path.isfile(path) else []
+    missing = [p for p in IGNORED if p not in have]
+    if missing:
+        with open(path, 'a') as f:
+            f.write(('\n' if have and have[-1] else '') + '\n'.join(missing) + '\n')
+
+
+def push(repo, root=None):
+    """Commit everything that changed (except the ignored files) and upload it."""
+    _ensure_ignored(root or ROOT)
+    _fetch(repo)
+    if _count(repo, 'HEAD..%s/%s' % (REMOTE, BRANCH)) > 0:
+        raise RuntimeError('GitHub has newer changes than this folder. Press Update first, then Push.')
+    repo.git.add('-A')
+    if repo.git.diff('--cached', '--name-only').strip():
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+        repo.git.commit('-m', 'MapleAI update ' + stamp)
+    if _count(repo, '%s/%s..HEAD' % (REMOTE, BRANCH)) == 0:
+        return 'Nothing to push: GitHub already has everything.'
+    n = _count(repo, '%s/%s..HEAD' % (REMOTE, BRANCH))
+    with repo.git.custom_environment(GIT_TERMINAL_PROMPT='0'):       # fail instead of waiting for a prompt
+        repo.git.push(REMOTE, BRANCH)
+    return 'Pushed %d commit%s to GitHub.' % (n, '' if n == 1 else 's')
+
+
+# ---- the menu and the window ----------------------------------------------------------------
 class Update(MenuBarItem):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Update', **kwargs)
-
-        for path in config.bot.submodules:
-            name = path.capitalize()
-            self.add_command(
-                label=name,
-                command=lambda: UpdatePrompt(self, name, path)
-            )
+        self.add_command(label='MapleAI on GitHub...', command=lambda: UpdatePrompt(config.gui.root))
 
 
 class UpdatePrompt(tk.Toplevel):
-    RESOLUTION = '500x400'
+    RESOLUTION = '640x470'
 
-    def __init__(self, parent, name, path, **kwargs):
+    def __init__(self, parent, **kwargs):
         super().__init__(parent, **kwargs)
+        self.repo = open_repo()
+        self.jobs = queue.Queue()
+        self.busy = False
 
-        self.path = path
-
-        self.grab_set()
-        self.title(f'Update {name}')
-        icon = tk.PhotoImage(file='assets/icon.png')
-        self.iconphoto(False, icon)
+        self.title('MapleAI on GitHub')
+        self.configure(bg=theme.BG)
+        try:
+            self.iconphoto(False, tk.PhotoImage(file='assets/icon.png'))
+        except Exception:
+            pass
         self.geometry(UpdatePrompt.RESOLUTION)
         self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+        self.after(60, lambda: theme._dark_title_bar(self))
 
         self.columnconfigure(0, weight=1)
-        self.columnconfigure(3, weight=1)
+        self.rowconfigure(0, weight=1)
+
+        self.summary = tk.StringVar(value='Checking GitHub...')
         self.list_var = tk.StringVar(value=[])
-        self.dirty = False
 
-        # Display local changes
-        display_frame = LabelFrame(self, 'Local Changes')
-        display_frame.grid(row=0, column=1, sticky=tk.NSEW, padx=(10, 0), pady=10)
-        self.scroll = tk.Scrollbar(display_frame)
-        self.scroll.pack(side=tk.RIGHT, fill='both', pady=5)
-        self.listbox = tk.Listbox(display_frame,
-                                  width=40,
-                                  height=15,
-                                  listvariable=self.list_var,
-                                  exportselection=False,
-                                  activestyle='none',
-                                  yscrollcommand=self.scroll.set)
-        self.listbox.pack(side=tk.LEFT, expand=True, fill='both', padx=(5, 0), pady=5)
+        card = LabelFrame(self, 'MapleAI on GitHub')
+        card.grid(row=0, column=0, sticky=tk.NSEW, padx=14, pady=(14, 6))
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(1, weight=1)
+        tk.Label(card, textvariable=self.summary, bg=theme.CARD, fg=theme.TEXT, anchor='w', justify=tk.LEFT,
+                 wraplength=440, font=theme.bold_font(9)).grid(row=0, column=0, sticky=tk.EW, pady=(0, 8))
+        box = theme.Well(card, radius=12, pad=6)
+        box.grid(row=1, column=0, sticky=tk.NSEW)
+        self.listbox = tk.Listbox(box.body, listvariable=self.list_var, exportselection=False, activestyle='none',
+                                  borderwidth=0, highlightthickness=0)
+        self.listbox.pack(fill='both', expand=True)
+        self.listbox.bindtags((self.listbox, config.gui.root, 'all'))     # a read-only list
 
-        # Controls
-        controls_frame = Frame(self)
-        controls_frame.grid(row=0, column=2, sticky=tk.NSEW, padx=10, pady=10)
-        self.refresh = tk.Button(controls_frame, text='Refresh', command=self._refresh_display)
-        self.refresh.pack(side=tk.TOP, pady=(10, 5))
-        self.soft_update = tk.Button(
-            controls_frame,
-            text='Update',
-            command=self._update
-        )
-        self.soft_update.pack(side=tk.BOTTOM)
-        self.force_update = tk.Button(
-            controls_frame,
-            text='Rebuild',
-            command=lambda: self._update(force=True)
-        )
-        self.force_update.pack(side=tk.BOTTOM, pady=(0, 5))
+        controls = Frame(card)
+        controls.grid(row=0, column=1, rowspan=2, sticky=tk.NS, padx=(14, 0))
+        self.buttons = {}
+        for text, action, kind in (('Refresh', self._refresh, 'soft'), ('Update', self._update, 'primary'),
+                                   ('Push', self._push, 'primary'), ('Rebuild', self._rebuild, 'dark')):
+            b = theme.CrystalButton(controls, text, command=action, kind=kind, width=104, height=30, size=10)
+            b.pack(side=tk.TOP, pady=5)
+            self.buttons[text] = b
 
-        self.listbox.bindtags((self.listbox, config.gui.root, "all"))       # Unbind all events
-        self.bind('<FocusIn>', lambda *_: self._refresh_display())
-        self.focus()
+        self.message = tk.StringVar()
+        tk.Label(self, textvariable=self.message, bg=theme.BG, fg=theme.MUTED, anchor='w', justify=tk.LEFT,
+                 wraplength=600, font=theme.bold_font(9)).grid(row=1, column=0, sticky=tk.EW, padx=18, pady=(0, 12))
 
-    def _update(self, force=False):
-        if force and self.dirty:
-            if not askyesno(title='Overwrite Local Changes',
-                            message=f"Rebuilding '{self.path}' will overwrite all local changes. "
-                                    'Do you wish to proceed?',
-                            icon='warning'):
-                return
-        config.bot.update_submodules(force=force)
-        self._close()
+        self.after(100, self._poll)
+        if self.repo is None:
+            self.summary.set(NOT_A_REPO)
+            self.list_var.set([])
+        else:
+            self._refresh()
 
-    def _refresh_display(self):
-        self.list_var.set(['Searching for local changes...'])
-        self.update()
-        repo = git.Repo(self.path)
-        diffs = []
-        paths = set()
-        for item in repo.index.diff(None) + repo.index.diff('HEAD'):        # Unstaged and staged changes
-            path = item.a_path
-            if path not in paths:       # Only show changes once per file, unstaged has precedence over staged
-                diffs.append(f'{item.change_type} - {path}')
-                paths.add(path)
-        self.dirty = len(diffs) > 0
-        if len(diffs) == 0:
-            diffs.append('No local changes found, safe to update')
-        self.list_var.set(diffs)
+    # -- background work: git can take seconds, so it never runs on the window's own thread
+    def _run(self, work, then=None, status='Working...'):
+        if self.busy or self.repo is None:
+            return
+        self.busy = True
+        self.message.set(status)
 
-    def _close(self):
-        self.destroy()
-        self.update()
+        def job():
+            try:
+                self.jobs.put((True, work(self.repo), then))
+            except Exception as e:
+                self.jobs.put((False, e, then))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                ok, value, then = self.jobs.get_nowait()
+                self.busy = False
+                if ok:
+                    then(value) if then else None
+                else:
+                    self.message.set('')
+                    showerror(title='MapleAI on GitHub', message=str(value), parent=self)
+                    self._refresh()
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(100, self._poll)
+
+    def _refresh(self):
+        self._run(status, self._show_status, 'Checking GitHub...')
+
+    def _show_status(self, info):
+        self.message.set('')
+        if info.get('note'):
+            self.summary.set(info['note'])
+            return
+        url = info['url'].replace('https://github.com/', '').replace('.git', '')
+        if not info['online']:
+            line = "Couldn't reach GitHub (%s). Showing local changes only." % url
+        elif info['behind']:
+            line = '%s: GitHub has %d newer change%s. Press Update.' % (url, info['behind'], '' if info['behind'] == 1 else 's')
+        elif info['ahead']:
+            line = '%s: you have %d change%s GitHub has not seen. Press Push.' % (url, info['ahead'], '' if info['ahead'] == 1 else 's')
+        else:
+            line = '%s: up to date.' % url
+        if info['changes']:
+            line += '   (%d file%s changed here)' % (len(info['changes']), '' if len(info['changes']) == 1 else 's')
+        self.summary.set(line)
+        self.list_var.set(info['changes'] or ['No local changes.'])
+
+    def _stopped(self):
+        if config.enabled:
+            showinfo(title='MapleAI on GitHub', message='Stop the bot first (it is running).', parent=self)
+            return False
+        return True
+
+    def _finish(self, text):
+        self.message.set(text)
+        self._refresh_quiet()
+
+    def _refresh_quiet(self):
+        self.busy = False
+        self._run(status, self._keep_message_status, self.message.get())
+
+    def _keep_message_status(self, info):
+        keep = self.message.get()
+        self._show_status(info)
+        self.message.set(keep)
+
+    def _update(self):
+        if self._stopped():
+            self._run(update, self._finish, 'Updating from GitHub...')
+
+    def _push(self):
+        if self._stopped():
+            self._run(push, self._finish, 'Uploading to GitHub...')
+
+    def _rebuild(self):
+        if not self._stopped():
+            return
+        if not askyesno(title='Rebuild from GitHub',
+                        message="Rebuilding makes this folder identical to GitHub. Any changes you made to "
+                                "tracked files here (command books, settings, code) are erased. "
+                                "Do you wish to proceed?", icon='warning', parent=self):
+            return
+        self._run(rebuild, self._finish, 'Rebuilding from GitHub...')

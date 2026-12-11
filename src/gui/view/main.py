@@ -1,11 +1,14 @@
-"""Displays the current minimap as well as various information regarding the current routine."""
+"""The main page: minimap, run controls, live numbers and an activity log."""
 
 import tkinter as tk
-from src.gui.view.details import Details
+from src.gui.view.control import Banner
 from src.gui.view.minimap import Minimap
-from src.gui.view.routine import Routine
 from src.gui.view.status import Status
+from src.gui.view.live import Live
+from src.gui.view.combat import Combat
+from src.gui.view.log import ActivityLog
 from src.gui.interfaces import Tab
+from src.gui import theme
 
 
 class View(Tab):
@@ -13,16 +16,47 @@ class View(Tab):
         super().__init__(parent, 'View', **kwargs)
 
         self.grid_columnconfigure(0, weight=1)
-        self.grid_columnconfigure(3, weight=1)
+        self.grid_rowconfigure(1, weight=1)
 
-        self.minimap = Minimap(self)
-        self.minimap.grid(row=0, column=2, sticky=tk.NSEW, padx=10, pady=10)
+        self.banner = Banner(self)
+        self.banner.grid(row=0, column=0, sticky=tk.EW, padx=18, pady=(8, 4))
 
-        self.status = Status(self)
-        self.status.grid(row=1, column=2, sticky=tk.NSEW, padx=10, pady=10)
+        body = tk.Frame(self, bg=theme.BG)
+        body.grid(row=1, column=0, sticky=tk.NSEW, padx=18, pady=(4, 16))
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_columnconfigure(1, weight=0)
+        body.grid_rowconfigure(0, weight=1)
 
-        self.details = Details(self)
-        self.details.grid(row=2, column=2, sticky=tk.NSEW, padx=10, pady=10)
+        # left: the minimap on top, the (large) activity log under it
+        left = tk.Frame(body, bg=theme.BG)
+        left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 12))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=1)
+        self.minimap = Minimap(left)
+        self.minimap.grid(row=0, column=0, sticky=tk.EW)
+        self.log = ActivityLog(left)
+        self.log.grid(row=1, column=0, sticky=tk.NSEW, pady=(12, 0))
 
-        self.routine = Routine(self)
-        self.routine.grid(row=0, column=1, rowspan=3, sticky=tk.NSEW, padx=10, pady=10)
+        # right: three panels that share the full height
+        right = tk.Frame(body, bg=theme.BG)
+        right.grid(row=0, column=1, sticky=tk.NSEW)
+        right.grid_columnconfigure(0, weight=1)
+        for row, weight in enumerate((3, 7, 2)):
+            right.grid_rowconfigure(row, weight=weight, uniform='side')
+        self.status = Status(right)
+        self.status.grid(row=0, column=0, sticky=tk.NSEW, pady=(0, 12))
+        self.live = Live(right)
+        self.live.grid(row=1, column=0, sticky=tk.NSEW, pady=(0, 12))
+        self.combat = Combat(right)
+        self.combat.grid(row=2, column=0, sticky=tk.NSEW)
+
+        self.after(300, self._refresh)
+
+    def _refresh(self):
+        """Updates the live parts of this page a few times per second."""
+        for part in (self.banner, self.live, self.combat, self.log):
+            try:
+                part.refresh()
+            except Exception:
+                pass
+        self.after(250, self._refresh)

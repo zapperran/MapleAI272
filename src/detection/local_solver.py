@@ -23,8 +23,8 @@ MAX_SIZE = 60
 MIN_AREA = 120
 # Each arrow blob must have at least this fraction of green and of red pixels
 MIN_END_FRACTION = 0.08
-# The four arrows are the same size (largest area at most this many times the smallest)
-MAX_AREA_RATIO = 1.5
+# The four arrows are about the same size (the game pulses them, so allow up to this ratio)
+MAX_AREA_RATIO = 3.0
 # Minimum horizontal gap between neighbouring arrows' centres (1080p px)
 MIN_GAP = 40
 # The four arrows sit in one row: their vertical centres may differ by at most this much

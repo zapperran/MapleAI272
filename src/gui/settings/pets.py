@@ -1,5 +1,6 @@
 import tkinter as tk
 from src.gui.interfaces import LabelFrame, Frame
+from src.gui import theme
 from src.common.interfaces import Configurable
 
 
@@ -11,31 +12,23 @@ class Pets(LabelFrame):
         self.auto_feed = tk.BooleanVar(value=self.pet_settings.get('Auto-feed'))
         self.num_pets = tk.IntVar(value=self.pet_settings.get('Num pets'))
 
-        feed_row = Frame(self)
-        feed_row.pack(side=tk.TOP, fill='x', expand=True, pady=5, padx=5)
-        check = tk.Checkbutton(
-            feed_row,
-            variable=self.auto_feed,
-            text='Auto-feed',
-            command=self._on_change
-        )
-        check.pack()
+        self.grid_columnconfigure(0, weight=1)
+        small = theme.bold_font(9)
 
-        num_row = Frame(self)
-        num_row.pack(side=tk.TOP, fill='x', expand=True, pady=(0, 5), padx=5)
-        label = tk.Label(num_row, text='Number of pets to feed:')
-        label.pack(side=tk.LEFT, padx=(0, 15))
-        radio_group = Frame(num_row)
-        radio_group.pack(side=tk.LEFT)
+        tk.Label(self, text='Auto-feed', font=small, fg=theme.MUTED, anchor='w') \
+            .grid(row=0, column=0, sticky=tk.W, padx=(2, 10), pady=4)
+        check = tk.Checkbutton(self, variable=self.auto_feed, text='On', command=self._on_change,
+                               font=small)
+        check.grid(row=0, column=1, sticky=tk.E, pady=4)
+
+        tk.Label(self, text='Number of pets to feed', font=small, fg=theme.MUTED, anchor='w') \
+            .grid(row=1, column=0, sticky=tk.W, padx=(2, 10), pady=4)
+        radio_group = Frame(self)
+        radio_group.grid(row=1, column=1, sticky=tk.E, pady=4)
         for i in range(1, 4):
-            radio = tk.Radiobutton(
-                radio_group,
-                text=str(i),
-                variable=self.num_pets,
-                value=i,
-                command=self._on_change
-            )
-            radio.pack(side=tk.LEFT, padx=(0, 10))
+            radio = tk.Radiobutton(radio_group, text=str(i), variable=self.num_pets, value=i,
+                                   command=self._on_change, font=small)
+            radio.pack(side=tk.LEFT, padx=(8, 0))
 
     def _on_change(self):
         self.pet_settings.set('Auto-feed', self.auto_feed.get())

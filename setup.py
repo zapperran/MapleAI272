@@ -29,18 +29,24 @@ def create_desktop_shortcut():
     """Creates and saves a desktop shortcut using absolute paths"""
     print('\n[~] Creating desktop shortcut for MapleAI:')
     cwd = os.getcwd()
-    target = os.path.join(os.environ['WINDIR'], 'System32', 'cmd.exe')
-
-    flag = "/c"
-    if args.stay:
-        flag = "/k"
-        print(" -  Leaving command prompt open after program finishes")
 
     shell = client.Dispatch('WScript.Shell')
     shortcut_path = os.path.join(shell.SpecialFolders('Desktop'), 'MapleAI.lnk')
     shortcut = shell.CreateShortCut(shortcut_path)
-    shortcut.Targetpath = target
-    shortcut.Arguments = flag + f' \"cd {cwd} & python main.py\"'
+    if args.stay:
+        # old behaviour: a command window that stays open, handy when something needs debugging
+        shortcut.Targetpath = os.path.join(os.environ['WINDIR'], 'System32', 'cmd.exe')
+        shortcut.Arguments = '/k' + f' \"cd /d {cwd} & python main.py\"'
+        print(" -  Leaving command prompt open after program finishes")
+    else:
+        # no command window at all: the window's Activity log shows everything, and mapleai.log keeps a copy
+        pythonw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+        if not os.path.isfile(pythonw):
+            pythonw = sys.executable
+        shortcut.Targetpath = pythonw
+        shortcut.Arguments = 'main.py'
+        print(" -  No command window (output goes to the Activity log and mapleai.log)")
+    shortcut.WorkingDirectory = cwd
     shortcut.IconLocation = os.path.join(cwd, 'assets', 'icon.ico')
     try:
         shortcut.save()

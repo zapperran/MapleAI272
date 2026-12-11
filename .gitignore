@@ -5,3 +5,10 @@ assets/models/
 *.iml
 failed_detections/
 .env
+resources/
+
+mapleai.log
+debug_capture_*.png
+rune_try_*.png
+rune_last_sent.png
+*.pyc

@@ -116,6 +116,28 @@ def _minimap_bounds(frame):
     return mm_tl, mm_br, score
 
 
+def _live_path():
+    """The line the GUI draws: always from the player's current position to where the bot is heading
+    (the active rune, otherwise the current waypoint), so it follows the character."""
+    pos = config.player_pos
+    target = None
+    try:
+        bot = getattr(config, 'bot', None)
+        if bot is not None and bot.rune_active:
+            target = bot.rune_pos
+        else:
+            routine = getattr(config, 'routine', None)
+            target = getattr(routine.sequence[routine.index], 'location', None)
+    except Exception:
+        target = None
+    path = config.path
+    if target is None:
+        return path
+    if path and len(path) > 2 and utils.distance(path[-1], target) < 0.02:
+        return [pos] + list(path[1:])         # keep the real route's corners, start from the player
+    return [pos, target]
+
+
 def _scaled(template, s):
     """Returns TEMPLATE resized by the factor S (never smaller than 3x3)."""
 
@@ -296,7 +318,7 @@ class Capture:
                 print('\n[!] Could not find the minimap (best corner match '
                       f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
                       '(not the login screen), and make sure nothing covers the top-left of '
-                      'the game, including the MapleAI window. Retrying in 1 second')
+                      'the game, including the Auto Maple window. Retrying in 1 second')
                 time.sleep(1)
                 continue
             if use_monitor:
@@ -336,7 +358,7 @@ class Capture:
                         'minimap': minimap,
                         'rune_active': config.bot.rune_active,
                         'rune_pos': config.bot.rune_pos,
-                        'path': config.path,
+                        'path': _live_path(),
                         'player_pos': config.player_pos
                     }
 

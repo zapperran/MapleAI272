@@ -5,24 +5,27 @@ import keyboard as kb
 from tkinter import ttk
 from src.common import utils
 from src.common.interfaces import Configurable
+from src.gui import theme
 
 
 class Frame(tk.Frame):
     def __init__(self, parent, **kwargs):
+        kwargs.setdefault('bg', theme.bg_of(parent))      # blend in with whatever it is placed on
         super().__init__(parent, **kwargs)
         self.parent = parent
 
 
-class LabelFrame(ttk.LabelFrame):
+class LabelFrame(theme.Card):
+    """A smoked-glass panel with a ruby title bubble."""
+
     def __init__(self, parent, name, **kwargs):
-        kwargs['text'] = name
-        kwargs['labelanchor'] = tk.N
-        super().__init__(parent, **kwargs)
+        super().__init__(parent, name, **kwargs)
         self.parent = parent
 
 
 class Tab(Frame):
     def __init__(self, parent, name, **kwargs):
+        kwargs.setdefault('bg', theme.BG)
         super().__init__(parent, **kwargs)
         parent.add(self, text=name)
 
@@ -94,9 +97,9 @@ class KeyBindings(LabelFrame):
             self.create_entry(action, key)
         self.focus()
 
-        self.reset = tk.Button(self, text='Reset', command=self.reset_to_defaults, takefocus=False)
+        self.reset = theme.BubbleButton(self, 'Reset', command=self.reset_to_defaults, kind='soft', width=84, height=30)
         self.reset.pack(side=tk.LEFT, padx=5, pady=5)
-        self.save = tk.Button(self, text='Save', command=self.save_keybindings, takefocus=False)
+        self.save = theme.BubbleButton(self, 'Save', command=self.save_keybindings, kind='primary', width=84, height=30)
         self.save.pack(side=tk.RIGHT, padx=5, pady=5)
 
     def reset_to_defaults(self):
@@ -142,18 +145,18 @@ class KeyBindings(LabelFrame):
     def create_entry(self, action, key):
         """
         Creates an input row for a single key bind. ACTION is assigned to KEY.
+        The name sits on the left and the key box on the right, the same in every panel.
         """
 
         display_var = tk.StringVar(value=key)
         self.displays[action] = display_var
 
         row = Frame(self.contents, highlightthickness=0)
-        row.pack(expand=True, fill='x')
+        row.pack(expand=True, fill='x', pady=2)
+        row.grid_columnconfigure(0, weight=1)
 
-        label = tk.Entry(row)
-        label.grid(row=0, column=0, sticky=tk.EW)
-        label.insert(0, action)
-        label.config(state=tk.DISABLED)
+        label = tk.Label(row, text=action, anchor='w', font=theme.bold_font(9), fg=theme.MUTED)
+        label.grid(row=0, column=0, sticky=tk.W, padx=(2, 10))
 
         def on_key_press(_):
             k = kb.read_key()
@@ -180,20 +183,12 @@ class KeyBindings(LabelFrame):
             return False
 
         reg = (self.register(validate), '%d')
-        entry = tk.Entry(row, textvariable=display_var,
+        entry = tk.Entry(row, textvariable=display_var, width=11, justify='center',
                          validate='key', validatecommand=reg,
                          takefocus=False)
         entry.bind('<KeyPress>', on_key_press)
-        entry.grid(row=0, column=1, sticky=tk.EW)
+        entry.grid(row=0, column=1, sticky=tk.E, ipady=2)
 
     def create_disabled_entry(self):
-        row = Frame(self.contents, highlightthickness=0)
-        row.pack(expand=True, fill='x')
-
-        label = tk.Entry(row)
-        label.grid(row=0, column=0, sticky=tk.EW)
-        label.config(state=tk.DISABLED)
-
-        entry = tk.Entry(row)
-        entry.grid(row=0, column=1, sticky=tk.EW)
-        entry.config(state=tk.DISABLED)
+        tk.Label(self.contents, text='Load a command book (File menu)\nto edit its keys here.',
+                 fg=theme.MUTED, justify='center', font=theme.bold_font(9)).pack(expand=True, pady=18)

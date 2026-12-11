@@ -1,6 +1,7 @@
 import cv2
 import tkinter as tk
-from PIL import ImageTk, Image
+from PIL import ImageTk, Image, ImageDraw
+from src.gui import theme
 from src.gui.interfaces import LabelFrame
 from src.common import config, utils
 from src.routine.components import Point
@@ -10,12 +11,13 @@ class Minimap(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Minimap', **kwargs)
 
-        self.WIDTH = 400
-        self.HEIGHT = 300
-        self.canvas = tk.Canvas(self, bg='black',
+        self.WIDTH = 920
+        self.HEIGHT = 330
+        self.canvas = tk.Canvas(self, bg=theme.CARD,
                                 width=self.WIDTH, height=self.HEIGHT,
                                 borderwidth=0, highlightthickness=0)
-        self.canvas.pack(expand=True, fill='both', padx=5, pady=5)
+        self.canvas.pack(expand=True)
+        self._mask = None
         self.container = None
         # Reuse a single PhotoImage and update with paste() to avoid Tk/PIL memory leak
         # when repeatedly calling canvas.itemconfig(image=...) with new PhotoImages.
@@ -83,10 +85,18 @@ class Minimap(LabelFrame):
             pil_img = Image.fromarray(img)
             # Create full-size black background and paste minimap centered (letterbox).
             # The PIL Image (~360KB) is small compared to frames, so recreating is fine.
-            full = Image.new('RGB', (self.WIDTH, self.HEIGHT), (0, 0, 0))
+            full = Image.new('RGBA', (self.WIDTH, self.HEIGHT), (0, 0, 0, 0))     # see-through around the map
             x = (self.WIDTH - new_width) // 2
             y = (self.HEIGHT - new_height) // 2
-            full.paste(pil_img, (x, y))
+            if self._mask is None or self._mask.size != (new_width, new_height):
+                scale = 3                          # round the map's own corners (drawn big, shrunk smooth)
+                big = Image.new('L', (new_width * scale, new_height * scale), 0)
+                ImageDraw.Draw(big).rounded_rectangle((0, 0, new_width * scale - 1, new_height * scale - 1),
+                                                      radius=14 * scale, fill=255)
+                self._mask = big.resize((new_width, new_height), Image.LANCZOS)
+            rounded = pil_img.convert('RGBA')
+            rounded.putalpha(self._mask)
+            full.paste(rounded, (x, y))
             
             if self._photo is None:
                 self._photo = ImageTk.PhotoImage(image=full)

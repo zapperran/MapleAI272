@@ -20,6 +20,10 @@ from src.common.interfaces import Configurable
 # The rune's buff icon
 RUNE_BUFF_TEMPLATE = cv2.imread('assets/rune_buff_template.jpg', 0)
 
+# If pressing Interact shows no arrows, the character is not quite on the rune. The bot then shifts
+# along the platform by these amounts (in minimap fractions) and tries again, nearest offsets first.
+RUNE_SWEEP = (0.0, 0.012, -0.012, 0.024, -0.024, 0.038, -0.038)
+
 # Folder for saving frames when rune detection fails (project root)
 FAILED_DETECTIONS_FOLDER = "failed_detections"
 attempts = 0
@@ -28,7 +32,7 @@ class Bot(Configurable):
     """A class that interprets and executes user-defined routines."""
 
     DEFAULT_CONFIG = {
-        'Interact': 'y',
+        'Interact': 'j',        # Your NPC/Gather key (was 'y' in the stock bot, which is Erda Nova here)
         'Feed pet': '9',
         'Item buff 1': 'b',
         'Item buff 2': 'n',
@@ -42,6 +46,11 @@ class Bot(Configurable):
 
         super().__init__('keybindings')
         config.bot = self
+        if self.config.get('Interact') == 'y':
+            # Old saved default from before: 'y' is Erda Nova, so use the NPC/Gather key instead
+            self.config['Interact'] = 'j'
+            self.save_config()
+            print("[~] Interact key changed from 'y' to 'j'")
 
         self.rune_active = False
         self.rune_pos = (0, 0)
@@ -81,13 +90,20 @@ class Bot(Configurable):
         last_item_buff = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0}
         last_familiar_buff = time.time()
         while True:
-            # Auto routine: resolve waypoints from minimap match once we have a live minimap
-            if config.enabled and self.command_book is not None and getattr(config.routine, 'auto_mode', False) and len(config.routine) == 0:
-                config.routine.resolve_auto_routine(
+            # No routine file needed: with nothing loaded (or auto.csv), the waypoints are built from the minimap
+            routine = config.routine
+            selected = getattr(config, 'selected_minimap_path', None)
+            if (len(routine) > 0 and getattr(routine, 'auto_source', None) and selected
+                    and os.path.abspath(selected) != os.path.abspath(routine.auto_source)):
+                routine.set([])                     # a different minimap was chosen: build new waypoints for it
+                routine.auto_source = None
+            wants_auto = getattr(routine, 'auto_mode', False) or not getattr(routine, 'path', '')
+            if config.enabled and self.command_book is not None and wants_auto and len(routine) == 0:
+                done = routine.resolve_auto_routine(
                     skill_rotation_duration=getattr(settings, 'skill_rotation_duration', 5.0),
                     move_tolerance=getattr(settings, 'move_tolerance', 0.075),
                 )
-                time.sleep(0.5)
+                time.sleep(0.5 if done else 3.0)
                 continue
             if config.enabled and len(config.routine) > 0 and self.command_book is not None:
                 # Buff and feed pets
@@ -120,10 +136,6 @@ class Bot(Configurable):
                     rune_i = self._routine_index_closest_to_rune()
                     if rune_i is not None:
                         config.routine.index = rune_i
-
-                # Highlight the current Point
-                config.gui.view.routine.select(config.routine.index)
-                config.gui.view.details.display_info(config.routine.index)
 
                 element = config.routine[config.routine.index]
                 if self.rune_active and isinstance(element, Point):
@@ -162,7 +174,7 @@ class Bot(Configurable):
         Move/adjust until minimap position is within tolerance of the rune for several
         consecutive checks. Handles rope stuck via jump+left.
         """
-        rune_align_tol = 0.04
+        rune_align_tol = 0.015      # was 0.04: the rune has to be right under the character
         max_align_attempts = 20
         align_verify_need = 3
         align_verify_sleep = 0.4
@@ -177,6 +189,8 @@ class Bot(Configurable):
         prev_align_pos = None
         stuck_same_count = 0
         while align_attempt < max_align_attempts:
+            if not config.enabled:
+                return      # Stopped with the Start/stop key: do not keep adjusting
             px, py = config.player_pos
             rx, ry = self.rune_pos
             in_tol = abs(px - rx) <= rune_align_tol and abs(py - ry) <= rune_align_tol
@@ -281,16 +295,27 @@ class Bot(Configurable):
         global attempts
         print("attempt: ", str(attempts))
         self._rune_align_until_stable()
+        if not config.enabled:
+            return
         if self._rune_try_climb_off_ladder_after_align():
             print("[rune align] re-aligning after ladder climb-off")
             self._rune_align_until_stable()
 
+        config.attack_paused = True         # keep skill keys out of the arrow input
         print('\nSolving rune:')
         solution_found = False
         frame = None
         rune_frame = None
-        for i in range(3):
+        for i, off in enumerate(RUNE_SWEEP):
+            if not config.enabled:
+                return
+            if i > 0:
+                # The last try found no arrows: shift a little along the platform and try again
+                self.command_book['adjust'](self.rune_pos[0] + off, self.rune_pos[1]).execute()
             time.sleep(0.4)
+            print(f"[rune] pressing Interact key '{self.config['Interact']}' "
+                  f"at player={config.player_pos[0]:.3f},{config.player_pos[1]:.3f} "
+                  f"rune={self.rune_pos[0]:.3f},{self.rune_pos[1]:.3f} offset={off:+.3f}")
             press(self.config['Interact'], 1, down_time=0.2)        # Inherited from Configurable
             time.sleep(0.4)
             rune_frame = config.capture.frame
@@ -299,7 +324,7 @@ class Bot(Configurable):
             print(f"Solution {i}: {solution}")
             if solution and len(solution) == 4:
                 print(', '.join(solution))
-                print('Solution found, entering result')
+                print(f'Solution found (rune offset {off:+.3f}), entering result')
                 for arrow in solution:
                     press(arrow, 1, down_time=0.1)
                 time.sleep(3)
@@ -318,8 +343,12 @@ class Bot(Configurable):
                         click(target, button='right')
                         attempts = 0
                         solution_found = True
+                        config.runes_solved = getattr(config, 'runes_solved', 0) + 1
                 self.rune_active = False
                 break
+        config.attack_paused = False
+        if not solution_found:
+            config.runes_failed = getattr(config, 'runes_failed', 0) + 1
         if not solution_found and frame is not None:
             self._save_failed_detection(frame)
         if not solution_found and rune_frame is not None:

@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 from src.gui.interfaces import LabelFrame, Frame
+from src.gui import theme
 from src.common.interfaces import Configurable
 
 
@@ -56,28 +57,29 @@ class ItemBuffs(LabelFrame):
         self.familiar_var = tk.StringVar(value=_seconds_to_label(
             self.settings.get('Familiar pot'), FAMILIAR_OPTIONS))
 
+        self.grid_columnconfigure(0, weight=1)
+        small = theme.bold_font(9)
+        opts = [x[0] for x in ITEM_BUFF_OPTIONS]
         for i in range(1, 5):
             key = f'Item buff {i}'
             sec = self.settings.get(key)
             var = tk.StringVar(value=_seconds_to_label(sec, ITEM_BUFF_OPTIONS))
             self.item_vars.append(var)
+            self.grid_rowconfigure(i - 1, weight=1)
+            tk.Label(self, text=key, font=small, fg=theme.MUTED, anchor='w') \
+                .grid(row=i - 1, column=0, sticky=tk.W, padx=(2, 10), pady=3)
+            om = ttk.OptionMenu(self, var, var.get(), *opts, command=lambda v, k=key: self._on_item_change(k))
+            om.config(width=10)
+            om.grid(row=i - 1, column=1, sticky=tk.E, pady=3)
 
-            row = Frame(self)
-            row.pack(side=tk.TOP, fill='x', expand=True, pady=2, padx=5)
-            label = tk.Label(row, text=f'{key}:', width=12, anchor='w')
-            label.pack(side=tk.LEFT, padx=(0, 5))
-            opts = [x[0] for x in ITEM_BUFF_OPTIONS]
-            om = ttk.OptionMenu(row, var, var.get(), *opts, command=lambda v, k=key: self._on_item_change(k))
-            om.pack(side=tk.LEFT)
-
-        fam_row = Frame(self)
-        fam_row.pack(side=tk.TOP, fill='x', expand=True, pady=(2, 5), padx=5)
-        tk.Label(fam_row, text='Familiar pot:', width=12, anchor='w').pack(side=tk.LEFT, padx=(0, 5))
+        self.grid_rowconfigure(4, weight=1)
+        tk.Label(self, text='Familiar pot', font=small, fg=theme.MUTED, anchor='w') \
+            .grid(row=4, column=0, sticky=tk.W, padx=(2, 10), pady=3)
         fam_opts = [x[0] for x in FAMILIAR_OPTIONS]
-        ttk.OptionMenu(
-            fam_row, self.familiar_var, self.familiar_var.get(), *fam_opts,
-            command=lambda v: self._on_familiar_change()
-        ).pack(side=tk.LEFT)
+        fam = ttk.OptionMenu(self, self.familiar_var, self.familiar_var.get(), *fam_opts,
+                             command=lambda v: self._on_familiar_change())
+        fam.config(width=10)
+        fam.grid(row=4, column=1, sticky=tk.E, pady=3)
 
     def _on_item_change(self, key):
         idx = int(key.split()[-1]) - 1
