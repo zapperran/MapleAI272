@@ -42,6 +42,16 @@ MM_MATCH_SCALES = (1.0, 0.9, 1.1, 0.8, 1.2, 0.7, 1.3, 0.6, 1.5, 1.75, 2.0)
 PLAYER_MATCH_THRESHOLD = 0.8
 PLAYER_MATCH_SCALES = (0.75, 0.85, 1.0, 1.15, 1.3, 1.5)
 
+# How often the capture thread grabs the screen. Grabbing the whole game window many times a second
+# can make the mouse cursor flicker on Windows, so the whole window is only grabbed now and then
+# (the rune solver and alerts just need a recent picture) while the small minimap area, which is
+# all the player tracking needs, is grabbed more often. When the bot is stopped everything slows
+# down further, since nothing is moving the character.
+FULL_FRAME_EVERY = 0.2          # seconds between whole-window grabs (bot running)
+MINIMAP_EVERY = 0.025           # seconds between minimap-only grabs (bot running, ~40 fps)
+FULL_FRAME_EVERY_IDLE = 0.5     # the same two, while the bot is stopped
+MINIMAP_EVERY_IDLE = 0.066      # ~15 fps, which is all the minimap view on screen shows
+
 # Offset in pixels to adjust for windowed mode
 WINDOWED_OFFSET_TOP = 36
 WINDOWED_OFFSET_LEFT = 10
@@ -330,19 +340,33 @@ class Capture:
             self.minimap_sample = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
             self.calibrated = True
 
+            mm_region = {
+                'left': self.window['left'] + mm_tl[0],
+                'top': self.window['top'] + mm_tl[1],
+                'width': mm_br[0] - mm_tl[0],
+                'height': mm_br[1] - mm_tl[1],
+            }
             with mss.mss() as self.sct:
+                next_full = 0.0
                 while True:
                     if not self.calibrated:
                         break
 
-                    # Take screenshot
-                    self.frame = self.screenshot()
-                    if self.frame is None:
-                        continue
-
-                    # Crop the frame to only show the minimap (copy so GUI thread
-                    # does not hold a reference to the full frame and cause memory pressure).
-                    minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]].copy()
+                    running = bool(config.enabled)
+                    now = time.time()
+                    if now >= next_full:
+                        # Whole game window (rune solver, alerts), then crop the minimap out of it
+                        self.frame = self.screenshot()
+                        if self.frame is None:
+                            continue
+                        next_full = now + (FULL_FRAME_EVERY if running else FULL_FRAME_EVERY_IDLE)
+                        # copy so the GUI thread does not hold a reference to the full frame
+                        minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]].copy()
+                    else:
+                        # Only the minimap area: a small fraction of the pixels
+                        minimap = self._grab_minimap(mm_region)
+                        if minimap is None:
+                            continue
 
                     # Determine the player's position
                     player = utils.multi_match_multiscale(
@@ -372,8 +396,16 @@ class Capture:
                         gc.collect()
                         self._gc_counter = 0
 
-                    # ~40 fps: plenty to track the player, and half the screen-grab load of 60 fps.
-                    time.sleep(0.025)
+                    time.sleep(MINIMAP_EVERY if running else MINIMAP_EVERY_IDLE)
+
+    def _grab_minimap(self, region):
+        """Grabs only the minimap area. Returns a BGRA array like a crop of the full frame, or None."""
+        try:
+            shot = self.sct.grab(region)
+            return np.frombuffer(shot.raw, dtype=np.uint8).reshape(shot.height, shot.width, 4).copy()
+        except (mss.exception.ScreenShotError, MemoryError, ValueError):
+            time.sleep(0.2)
+            return None
 
     def get_minimap_from_frame(self, frame):
         """

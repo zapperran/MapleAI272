@@ -335,19 +335,39 @@ class Routine:
         """
         from src.map.waypoints_from_map import (
             find_matching_map,
-            waypoints_from_map_path,
-            waypoints_from_map_image,
+            live_waypoints,
+            live_waypoints_from_map_path,
         )
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         failed_dir = os.path.join(root, 'failed_detections')
         map_path = None
         waypoints = None
 
+        # The waypoints are placed in the live minimap's own coordinates, and the lowest platform's
+        # height is taken from where the player is standing right now, so the character has to be
+        # visible on the minimap, standing on the bottom level of the map.
+        cap = config.capture
+        live = (cap.minimap or {}).get('minimap') if cap else None
+        if live is None and cap is not None:
+            live = getattr(cap, 'minimap_sample', None)
+        if live is None:
+            print('\n[!] Auto routine: the minimap is not available yet (capture not ready).')
+            return False
+        live_h, live_w = live.shape[:2]
+        px, py = config.player_pos
+        if abs(px) < 1e-6 and abs(py) < 1e-6:
+            self._auto_waits = getattr(self, '_auto_waits', 0) + 1
+            if self._auto_waits % 3 == 1:
+                print('\n[!] Auto routine: I cannot see your character on the minimap yet. '
+                      'Stand on the bottom level of the map; I will start as soon as I can see you.')
+            return False
+        self._auto_waits = 0
+
         # User selected a minimap (File > Load Minimap): use it directly, no OCR
         selected = getattr(config, 'selected_minimap_path', None)
         if selected and os.path.isfile(selected):
             map_path = selected
-            waypoints = waypoints_from_map_path(map_path)
+            waypoints, info = live_waypoints_from_map_path(map_path, live_w, live_h, py)
             print('\n[~] Auto routine: using selected minimap (OCR skipped).')
         else:
             # No selection: use frame + OCR to match a map, or live minimap
@@ -361,15 +381,22 @@ class Routine:
             minimaps_dir = os.path.join(root, 'assets', 'minimaps')
             map_path = find_matching_map(frame, minimaps_dir, threshold=0.7)
             if map_path:
-                waypoints = waypoints_from_map_path(map_path)
+                waypoints, info = live_waypoints_from_map_path(map_path, live_w, live_h, py)
             else:
                 print('\n[~] Auto routine: no minimap found in assets/minimaps; using current game minimap for waypoints.')
                 if frame is not None:
                     _save_failed_frame(frame, failed_dir, "minimap_match")
-                waypoints = waypoints_from_map_image(minimap)
+                waypoints, info = live_waypoints(minimap, live_w, live_h, py, same_space=True)
         if not waypoints:
             print('\n[!] Auto routine: no waypoints (no platforms detected on minimap).')
             return False
+        if info.get('anchored'):
+            print(f'[~] Auto routine: bottom level set from where you are standing (y={py:.3f}).')
+        elif info.get('span'):
+            lo, hi = info['span']
+            print(f'[!] Auto routine: you are at y={py:.3f}, which is not on the map\'s bottom level '
+                  f'({lo:.3f}-{hi:.3f}). Using the default bottom height; for best results stand on '
+                  'the bottom level and press Start again.')
         sequence = []
         for w in waypoints:
             p = Point(

@@ -176,6 +176,122 @@ def waypoints_from_map_image(
     return waypoints
 
 
+# ---------------------------------------------------------------------------------------------
+# Waypoints in the LIVE minimap's own coordinates
+#
+# The stored map pictures and the game's minimap are not the same space:
+#   * the game draws the picture scaled to fit the minimap's height and centred sideways, so a
+#     picture's 0-1 x/y are not the minimap's 0-1 x/y, and
+#   * the player's marker sits a little above a platform when standing on it, not on its centre.
+# Both are corrected here, so the points land where the marker really is when standing there.
+# ---------------------------------------------------------------------------------------------
+
+# How far above a platform's centre the player marker sits when standing on it (map-picture px).
+# Measured from real runs: 7.2 px above the centre on a minimap drawn at 0.97x.
+STAND_OFFSET = 7.5
+
+
+def _platforms(img):
+    """Platform blobs of a map picture (same filters as waypoints_from_map_image)."""
+    if img is None:
+        return []
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[:, :, :3]
+    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, BG_THRESHOLD, 255, cv2.THRESH_BINARY)
+    eroded = cv2.erode(binary, np.ones((ERODE_SIZE, ERODE_SIZE), np.uint8))
+    num, _, stats, centroids = cv2.connectedComponentsWithStats(eroded)
+    found = []
+    for i in range(1, num):
+        area = stats[i, cv2.CC_STAT_AREA]
+        width = stats[i, cv2.CC_STAT_WIDTH]
+        height = stats[i, cv2.CC_STAT_HEIGHT]
+        if area < MIN_PLATFORM_AREA or height <= 0 or width / height < MIN_ASPECT_RATIO:
+            continue
+        found.append({
+            'cx': float(centroids[i][0]), 'cy': float(centroids[i][1]),
+            'x': float(stats[i, cv2.CC_STAT_LEFT]), 'y': float(stats[i, cv2.CC_STAT_TOP]),
+            'width': float(width), 'height': float(height),
+        })
+    return found
+
+
+def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
+                   crop_top=0, crop_bottom=0, crop_left=0, crop_right=0):
+    """
+    Waypoints for a map picture, as 0-1 positions on the live minimap (live_w x live_h px).
+    Platforms: one point at the platform's centre, raised to where the marker really is when
+    standing there. The lowest platform gets three points (1/4, 1/2, 3/4 of its width); their
+    height is PLAYER_Y (where the player stood when the bot started) when that is inside the
+    platform, otherwise the old default (10 px above its centre).
+    :param same_space: True when IMG is already the live minimap (no scaling/centring needed)
+    :return: (waypoints, info) where info has 'anchored' (bool) and 'span' (lowest platform's
+             vertical range, 0-1, or None)
+    """
+    if img is not None and (crop_top or crop_bottom or crop_left or crop_right):
+        h0, w0 = img.shape[:2]
+        img = img[crop_top:h0 - crop_bottom, crop_left:w0 - crop_right]
+    plats = _platforms(img)
+    info = {'anchored': False, 'span': None}
+    if not plats:
+        return [], info
+    ah, aw = img.shape[:2]
+    if same_space:
+        s, ox, oy, live_w, live_h = 1.0, 0.0, 0.0, aw, ah
+    else:
+        s = min(live_w / aw, live_h / ah)           # the game fits the picture to the minimap
+        ox, oy = (live_w - aw * s) / 2, (live_h - ah * s) / 2
+    scale_y = (lambda v: min(0.98, max(0.02, (oy + v * s) / live_h)))
+    scale_x = (lambda v: (ox + v * s) / live_w)
+
+    lowest = max(plats, key=lambda p: p['cy'])
+    low_top = scale_y(lowest['y'] - STAND_OFFSET)
+    low_bottom = scale_y(lowest['y'] + lowest['height'])
+    info['span'] = (low_top, low_bottom)
+
+    if player_y is not None and low_top - 0.01 <= player_y <= low_bottom:
+        bottom_y, info['anchored'] = player_y, True
+    else:
+        bottom_y = scale_y(lowest['cy'] - 10)
+
+    out = []
+    for p in plats:
+        if p is lowest:
+            for frac in (0.25, 0.5, 0.75):
+                out.append({'x': round(scale_x(p['x'] + p['width'] * frac), 4),
+                            'y': round(bottom_y, 4), 'is_bottom_platform': True})
+        else:
+            out.append({'x': round(scale_x(p['cx']), 4),
+                        'y': round(scale_y(p['cy'] - STAND_OFFSET), 4),
+                        'is_bottom_platform': False})
+    return out, info
+
+
+def live_waypoints_from_map_path(map_path, live_w, live_h, player_y=None):
+    """Like waypoints_from_map_path, but in live-minimap coordinates (see live_waypoints).
+    A hand-made *_waypoints.json next to the map still wins and is used as it is."""
+    base, _ = os.path.splitext(map_path)
+    json_path = base + "_waypoints.json"
+    if os.path.exists(json_path):
+        with open(json_path, "r") as f:
+            return json.load(f), {'anchored': False, 'span': None}
+    crop = {}
+    crop_path = base + "_crop.json"
+    if os.path.exists(crop_path):
+        with open(crop_path, "r") as f:
+            crop = json.load(f)
+    img = load_map_image_for_match(map_path)
+    if img is None:
+        img = cv2.imread(map_path)
+    if img is not None and img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    return live_waypoints(
+        img, live_w, live_h, player_y,
+        crop_top=crop.get("crop_top", 0), crop_bottom=crop.get("crop_bottom", 0),
+        crop_left=crop.get("crop_left", 0), crop_right=crop.get("crop_right", 0),
+    )
+
+
 def waypoints_from_map_path(map_path):
     """
     Load map image from path and return waypoints. If a *_waypoints.json exists
