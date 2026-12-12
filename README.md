@@ -6,6 +6,20 @@ character on the minimap, and plays by pressing keys, following a route of point
 > It only presses keys and reads pixels; it never touches the game's memory. Whether a server allows automation is
 > up to that server. Use it at your own risk.
 
+## Screenshots
+
+**View:** the live minimap, the Live panel, the Activity Log and the attack speed presets.
+
+![View tab](docs/screenshots/view.png)
+
+**Edit:** the minimap with its zones, the routine and the recorded positions.
+
+![Edit tab](docs/screenshots/edit.png)
+
+**Settings:** the skills table, controls, item buffs, pets and the Safety card.
+
+![Settings tab](docs/screenshots/settings.png)
+
 ## What it does
 
 - **Follows a route.** You place points on the minimap. At each point MapleAI fights, then heads for the next one.
