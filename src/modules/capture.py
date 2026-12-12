@@ -452,7 +452,7 @@ class Capture:
                             continue
                         next_full = now + (FULL_FRAME_EVERY if running else FULL_FRAME_EVERY_IDLE)
                         try:
-                            config.rune_cooldown.update(self.frame)     # is the rune cooldown icon showing?
+                            config.rune_cooldown.update(self.frame, min_interval=0.4)     # is the rune cooldown icon showing?
                         except Exception:
                             pass
                         if baseline and now >= next_check:

@@ -6,6 +6,8 @@ After a rune is used the game blocks the next one for 10 minutes. A rune can sti
     so it is checked all the time (a masked template match on the top-right of the game, which is cheap);
   * the green text "You can't use another Rune yet. (Time left: N min)" that appears for a few seconds after you
     try to use a rune. It is found by its colour (no text reading), and only looked for after interacting.
+The icon is partly greyed to show the time left (a sweep that grows or shrinks as the countdown runs), so it is matched
+piece by piece and only the best pieces count: the part that is not greyed still matches.
 The icon is the main signal. The text is the backup in case the icon is not recognised on some background: then the
 cooldown is assumed to last a while and grows each time the text shows up again, so MapleAI never gets stuck trying.
 More pictures of the icon (cropped from the game, any background) can be dropped into assets/rune_cooldown/ and are
@@ -19,7 +21,9 @@ import numpy as np
 
 ICON_FILE = os.path.join('assets', 'rune_cooldown_icon.png')
 ICON_DIR = os.path.join('assets', 'rune_cooldown')
-ICON_THRESHOLD = 0.68           # masked match score (the right spot scores ~0.8, anything else under ~0.5)
+ICON_THRESHOLD = 0.62           # block match score (the right spot scores 0.85-0.95 at any fill level, anything else under ~0.4)
+BLOCKS = 3                      # the icon is matched in a 3 x 3 grid of small pieces ...
+BLOCKS_KEEP = 5                 # ... and the best 5 of the 8 usable ones must agree, so the grey timer sweep over part of it does not matter
 ICON_LOST_AFTER = 1.2           # seconds without the icon before the cooldown counts as over (the rune is then taken at once)
 TEXT_MIN_PIXELS = 250           # green pixels that make up the cooldown message
 TEXT_MIN_WIDTH = 120
@@ -28,19 +32,42 @@ TEXT_HOLD_MAX = 600.0           # never assume more than the full 10 minutes
 
 
 def _load_icons():
+    """Each icon is cut into BLOCKS x BLOCKS pieces; the piece under the countdown number is skipped."""
     icons = []
     paths = [ICON_FILE] + sorted(glob.glob(os.path.join(ICON_DIR, '*.png')))
     for path in paths:
-        img = cv2.imread(path)
+        img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)      # grey is enough, and three times quicker
         if img is None:
             continue
         h, w = img.shape[:2]
-        mask = np.full((h, w), 255, np.uint8)
-        mask[max(0, h - 12):, :12] = 0                 # the countdown number in the bottom-left corner changes
-        mask[:3, :] = 0
-        mask[:, :2] = 0
-        icons.append((img, cv2.merge([mask] * 3)))
+        ys = np.linspace(0, h, BLOCKS + 1).astype(int)
+        xs = np.linspace(0, w, BLOCKS + 1).astype(int)
+        pieces = []
+        for i in range(BLOCKS):
+            for j in range(BLOCKS):
+                if i == BLOCKS - 1 and j == 0:         # the bottom-left piece holds the countdown number, which changes
+                    continue
+                pieces.append((img[ys[i]:ys[i + 1], xs[j]:xs[j + 1]], ys[i], xs[j]))
+        icons.append(((h, w), pieces))
     return icons
+
+
+def _icon_score(roi, size, pieces):
+    """Best position and score of one icon in ROI: the mean of its BLOCKS_KEEP best-matching pieces."""
+    h, w = size
+    out_h, out_w = roi.shape[0] - h + 1, roi.shape[1] - w + 1
+    if out_h < 1 or out_w < 1:
+        return 0.0
+    maps = []
+    for piece, oy, ox in pieces:
+        res = cv2.matchTemplate(roi, piece, cv2.TM_CCOEFF_NORMED)
+        res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
+        maps.append(res[oy:oy + out_h, ox:ox + out_w])            # line every piece up on the icon's top-left
+    keep = min(BLOCKS_KEEP, len(maps))
+    if keep == 0:
+        return 0.0
+    stack = np.sort(np.stack(maps), axis=0)[::-1][:keep]
+    return float(stack.mean(axis=0).max())
 
 
 class RuneCooldown:
@@ -71,18 +98,14 @@ class RuneCooldown:
             return
         self._checked_at = now
         h, w = frame.shape[:2]
-        roi = frame[0:max(120, int(h * 0.14)), int(w * 0.6):, :3]
+        roi = frame[0:max(130, int(h * 0.13)), int(w * 0.7):, :]
+        roi = cv2.cvtColor(roi, cv2.COLOR_BGRA2GRAY if roi.shape[2] == 4 else cv2.COLOR_BGR2GRAY)
         best = 0.0
-        for icon, mask in self.icons:
-            ih, iw = icon.shape[:2]
-            if roi.shape[0] < ih or roi.shape[1] < iw:
-                continue
+        for size, pieces in self.icons:
             try:
-                res = cv2.matchTemplate(roi, icon, cv2.TM_CCOEFF_NORMED, mask=mask)
+                best = max(best, _icon_score(roi, size, pieces))
             except cv2.error:
                 continue
-            res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
-            best = max(best, float(res.max()))
         if best >= ICON_THRESHOLD:
             first = not self.icon_ever or (time.time() - self.icon_seen_at) >= ICON_LOST_AFTER
             self.icon_seen_at = time.time()
