@@ -38,8 +38,8 @@ character on the minimap, and plays by pressing keys, following a route of point
   window to just the essentials of each tab and back. The layout follows the window size: drag the edges and it
   switches when the window gets small, and a maximized window always shows the full layout. In compact mode the
   View tab shows the attack speed as three small icons (turtle, dog, rabbit).
-- **Themes:** the **Theme** menu changes the colors while the program is open. There are eleven, from the default
-  ruby to high contrast ones (Neon Yellow, Neon Green, High Contrast), Neon Blue Red and Rainbow, where every
+- **Themes:** the **Theme** menu changes the colors while the program is open. There are thirteen, from the default
+  ruby to high contrast ones (Neon Yellow, Neon Green, Neon Red, Neon Blue, High Contrast), Neon Blue Red and Rainbow, where every
   panel gets its own neon color.
 
 ## Setting it up

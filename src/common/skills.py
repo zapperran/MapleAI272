@@ -51,8 +51,12 @@ def _clean(skills):
         except (TypeError, ValueError):
             cooldown = 0.0
         key = str(s.get('key') or '').strip().lower()
+        try:
+            casts = min(99, max(1, int(float(s.get('casts') or 1))))
+        except (TypeError, ValueError):
+            casts = 1
         out.append({'id': sid, 'name': name, 'key': key, 'cooldown': cooldown, 'role': role,
-                    'enabled': bool(s.get('enabled', True))})
+                    'enabled': bool(s.get('enabled', True)), 'casts': casts})
     return out
 
 
@@ -63,6 +67,7 @@ def defaults(module):
         return _clean([dict(s) for s in given]), str(getattr(module, 'DEFAULT_FREQUENT', '') or '')
     Key = getattr(module, 'Key', None)
     cooldowns = getattr(module, 'SKILL_COOLDOWNS', None) or {}
+    casts = getattr(module, 'SKILL_CASTS', None) or {}
     chain = set(getattr(module, 'ATTACK_CHAIN', ()) or ())
     items = []
     for sid, key in (Key.__dict__.items() if Key else ()):
@@ -75,7 +80,7 @@ def defaults(module):
         else:
             role = 'Movement'
         items.append({'id': sid, 'name': pretty(sid), 'key': key, 'cooldown': cooldowns.get(sid, 0),
-                      'role': role, 'enabled': True})
+                      'role': role, 'enabled': True, 'casts': casts.get(sid, 1)})
     return _clean(items), ''
 
 
@@ -84,7 +89,12 @@ def load(book, module):
     try:
         with open(path(book)) as f:
             data = json.load(f)
-        return _clean(data.get('skills', [])), str(data.get('frequent') or '').strip().lower()
+        saved = data.get('skills', [])
+        if any('casts' not in s for s in saved):          # a list saved before 'casts' existed: use the book's
+            base = {s['id']: s.get('casts', 1) for s in defaults(module)[0]}
+            for s in saved:
+                s.setdefault('casts', base.get(str(s.get('id') or slug(s.get('name', ''))).upper(), 1))
+        return _clean(saved), str(data.get('frequent') or '').strip().lower()
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -116,7 +126,7 @@ def apply(module, skills, frequent=''):
     the Frequent skill key takes over the chain, and with that empty as well the bot only moves and casts
     the cooldown skills that are on."""
     Key = module.Key
-    chain, cooldowns = [], {}
+    chain, cooldowns, casts = [], {}, {}
     ids = set()
     for s in skills:
         sid = s['id']
@@ -130,6 +140,8 @@ def apply(module, skills, frequent=''):
             cooldowns[sid] = 0
         elif s['role'] == 'Cooldown skill':
             cooldowns[sid] = max(1.0, float(s['cooldown']))
+            if int(s.get('casts', 1)) > 1:
+                casts[sid] = int(s['casts'])
     for old in getattr(module, '_skill_ids', set()) - ids:      # removed since the last apply: unbind
         setattr(Key, old, '')
     module._skill_ids = set(ids) | getattr(module, '_skill_ids', set())
@@ -140,6 +152,7 @@ def apply(module, skills, frequent=''):
     ordered = {k: v for k, v in cooldowns.items() if v == 0}
     ordered.update({k: v for k, v in cooldowns.items() if v > 0})
     module.SKILL_COOLDOWNS = ordered
+    module.SKILL_CASTS = casts
     module.ATTACK_CHAIN = tuple(chain)
     module.MOVE_CHAIN = tuple(chain)
     return chain

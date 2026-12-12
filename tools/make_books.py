@@ -169,6 +169,7 @@ def build(slug, data):
     w('')
     w('# Cooldowns for SkillRotation (Key attribute name -> sec). 0 = no cooldown (spam). Rebuilt from Settings > Skills.')
     w('SKILL_COOLDOWNS = {}')
+    w('SKILL_CASTS = {}      # skills cast several times in a row (set in Settings > Skills, column Casts)')
     w('')
     w('')
     w('# The keys. Settings > Skills fills these in; empty = not bound, never pressed.')

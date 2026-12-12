@@ -13,8 +13,8 @@ NO_COOLDOWN = '—'
 CHAIN_FIRST = 'Chain'
 PICK = 'Select a skill'
 # Column widths shared by the header and every row, so the titles sit exactly over their boxes.
-# (On, Skill, Key, Cooldown, Role, Remove)
-COLS = (36, 0, 104, 94, 160, 84)
+# (On, Skill, Key, Cooldown, Casts, Role, Remove)
+COLS = (36, 0, 104, 94, 64, 160, 84)
 
 
 class SkillsModel:
@@ -64,6 +64,7 @@ class _Row:
         self.name = tk.StringVar(value=skill.get('name') or PICK)
         self.role = tk.StringVar(value=skill.get('role', 'Cooldown skill'))
         self.cooldown = tk.StringVar(value=_fmt(skill.get('cooldown', 0)))
+        self.casts = tk.StringVar(value=str(int(skill.get('casts', 1) or 1)))
         body = table.body
         r = table.next_row()
         self.widgets = []
@@ -83,11 +84,13 @@ class _Row:
         self._default_key = known['key'] if known else None   # lets a swap tell "untouched" from "customised"
         self.cd_entry = put(tk.Entry(body, textvariable=self.cooldown, width=8, justify='center',
                                      font=theme.bold_font(9)), 3, padx=4, ipady=3)
+        self.casts_entry = put(tk.Entry(body, textvariable=self.casts, width=4, justify='center',
+                                        font=theme.bold_font(9)), 4, padx=4, ipady=3)
         self.role_menu = put(ttk.OptionMenu(body, self.role, self.role.get(), *skilldata.ROLES,
-                                            command=lambda v: self._role()), 4, padx=4)
+                                            command=lambda v: self._role()), 5, padx=4)
         self.role_menu.configure(width=15)
         self.remove = put(theme.BubbleButton(body, 'Remove', command=lambda: table.remove(self), kind='soft',
-                                             width=72, height=26, size=9), 5, padx=4)
+                                             width=72, height=26, size=9), 6, padx=4)
         self._role(first=True)
         self._dim()
 
@@ -105,6 +108,7 @@ class _Row:
             self.id = entry['id']
             self.role.set(entry['role'])
             self.cooldown.set(_fmt(entry['cooldown']))
+            self.casts.set(str(int(entry.get('casts', 1) or 1)))
             if not self.key.get() or self.key.get() == self._default_key:
                 self.key.set(entry['key'])                   # an untouched key follows the new skill
             self._default_key = entry['key']
@@ -117,14 +121,19 @@ class _Row:
         if self.role.get() == 'Movement':
             self.cooldown.set(NO_COOLDOWN)
             self.cd_entry.configure(state='disabled')
+            self.casts.set('1')
+            self.casts_entry.configure(state='disabled')
         else:
             self.cd_entry.configure(state='normal')
+            self.casts_entry.configure(state='normal' if self.role.get() == 'Cooldown skill' else 'disabled')
+            if self.role.get() != 'Cooldown skill':
+                self.casts.set('1')
             if self.cooldown.get() == NO_COOLDOWN:
                 self.cooldown.set('0' if self.role.get() == CHAIN_FIRST else '10')
 
     def _dim(self):
-        self.cd_entry.configure(fg=theme.TEXT if self.enabled.get() else theme.MUTED,
-                                disabledforeground=theme.MUTED)
+        for entry in (self.cd_entry, self.casts_entry):
+            entry.configure(fg=theme.TEXT if self.enabled.get() else theme.MUTED, disabledforeground=theme.MUTED)
 
     def collect(self):
         try:
@@ -132,7 +141,11 @@ class _Row:
         except ValueError:
             cooldown = 0.0
         name = '' if self.name.get() == PICK else self.name.get().strip()
-        return {'id': self.id, 'name': name, 'key': self.key.get(), 'cooldown': cooldown,
+        try:
+            casts = max(1, int(float(self.casts.get())))
+        except ValueError:
+            casts = 1
+        return {'id': self.id, 'name': name, 'key': self.key.get(), 'cooldown': cooldown, 'casts': casts,
                 'role': self.role.get(), 'enabled': bool(self.enabled.get())}
 
     def destroy(self):
@@ -147,7 +160,8 @@ class Skills(LabelFrame):
         self.rows = []
         self._next = 1
         self.add_info('Chain skills are pressed back to back, to attack and to travel. Cooldown skills are cast '
-                      'as soon as they are ready. Movement keys (Jump, Rope Lift) are what MapleAI uses to '
+                      'as soon as they are ready; Casts is how many times the key is pressed each time (some skills can be cast '
+                      'several times before their cooldown starts: add a few extra, since not every press goes through). Movement keys (Jump, Rope Lift) are what MapleAI uses to '
                       'get around.\n\nRemove a skill or untick it and MapleAI simply uses the others more. '
                       'Click a Key box and press a key; the x (or Backspace / Delete) clears it.')
 
@@ -157,7 +171,7 @@ class Skills(LabelFrame):
         self.content = Frame(self)
         heads = Frame(self.content)
         heads.pack(fill='x')
-        for col, (text, width) in enumerate(zip(('On', 'Skill', 'Key', 'Cooldown (s)', 'Role', ''), COLS)):
+        for col, (text, width) in enumerate(zip(('On', 'Skill', 'Key', 'Cooldown (s)', 'Casts', 'Role', ''), COLS)):
             heads.columnconfigure(col, minsize=width, weight=1 if col == 1 else 0)
             lab = label(heads, text)
             lab.configure(anchor='w' if col == 1 else 'center')
@@ -251,7 +265,7 @@ class Skills(LabelFrame):
             return
         first = free[0]                              # starts on the next unused skill; change it in the dropdown
         row = _Row(self, {'id': first['id'], 'name': first['name'], 'key': first['key'],
-                          'cooldown': first['cooldown'], 'role': first['role'], 'enabled': True})
+                          'cooldown': first['cooldown'], 'casts': first.get('casts', 1), 'role': first['role'], 'enabled': True})
         self.rows.append(row)
         self.update_choices()
         self.update_idletasks()
