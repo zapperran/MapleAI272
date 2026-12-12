@@ -89,6 +89,13 @@ All of these use the Neon Blue Red theme (Theme menu); there are twelve to choos
 
 ## Setting it up
 
+**Requirements**
+- Set the game to a **1920 x 1080** resolution (in-game Settings > Graphics > Resolution). Other resolutions have not
+  been tested and may not be recognised, because MapleAI matches pictures taken at that size.
+- Keep the **Inventory window** open in the bottom right of the game for the Profits tab (meso and NX are read from it).
+- Don't cover the top-left of the game (the minimap) or the top-right (the buff bar) with other windows.
+
+
 1. Install **Python 3.10** for Windows, then in this folder run `pip install -r requirements.txt`. This includes the
    offline text reader used for the Profits page (`rapidocr-onnxruntime`).
 2. Run `python setup.py` once. It puts a **MapleAI** shortcut on your desktop that starts MapleAI as administrator.
