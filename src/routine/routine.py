@@ -81,6 +81,8 @@ class Routine:
         self.auto_mode = False  # True when loaded auto.csv: resolve waypoints at run from minimap match
         self.auto_source = None  # minimap file the automatic routine was built from
         self.cache_key = None    # which map's saved points this routine belongs to
+        self.bottom_y = None     # the height of the map's bottom level (0-1), remembered from when the points were placed
+        config.bottom_y = None   # the same, for the other parts of the program
         self._autosave_off = 0   # > 0 while loading, so loading never overwrites the saved points
 
     @dirty
@@ -264,6 +266,7 @@ class Routine:
             self.index, self.dirty = 0, False
             self.auto_mode, self.auto_source = True, None
             self.cache_key = None
+            self._forget_bottom()                        # a new map has its own bottom level
             self._auto_waits = 0
             settings.skill_rotation_mode = False
             config.layout = None                         # the new map gets its own walking paths
@@ -311,6 +314,10 @@ class Routine:
             self.dirty = False
         return loaded
 
+    def _forget_bottom(self):
+        self.bottom_y = None
+        config.bottom_y = None
+
     def switch_map(self):
         """Kept for older callers: the points of the map on screen are loaded when MapleAI starts."""
         self.load_saved_for_map()
@@ -332,6 +339,7 @@ class Routine:
         self.path = ''
         self.auto_mode = False
         self.auto_source = None
+        self._forget_bottom()
         config.layout = None
         settings.reset()
 
@@ -475,6 +483,9 @@ class Routine:
         if self.load_saved_for_map():            # points you placed on this map before are used as they are
             return True
 
+        # The bottom level is remembered from the first time the points were placed on this map (standing on it), for
+        # as long as the routine stays the same, so placing them again does not need you to stand there.
+        place_y = self.bottom_y if self.bottom_y is not None else py
         if True:
             # No selection: use frame + OCR to match a map, or live minimap
             frame = config.capture.frame if config.capture else None
@@ -487,24 +498,33 @@ class Routine:
             minimaps_dir = os.path.join(root, 'assets', 'minimaps')
             map_path = find_matching_map(frame, minimaps_dir, threshold=0.7)
             if map_path:
-                waypoints, info = live_waypoints_from_map_path(map_path, live_w, live_h, py)
+                waypoints, info = live_waypoints_from_map_path(map_path, live_w, live_h, place_y)
             else:
                 print('\n[~] Auto routine: no minimap found in assets/minimaps; using current game minimap for waypoints.')
                 if frame is not None:
                     _save_failed_frame(frame, failed_dir, "minimap_match")
-                waypoints, info = live_waypoints(minimap, live_w, live_h, py, same_space=True)
+                waypoints, info = live_waypoints(minimap, live_w, live_h, place_y, same_space=True)
         if not waypoints:
             print('\n[!] Auto routine: no waypoints (no platforms detected on minimap).')
             return False
         if not map_path:
             _save_placement_debug(live, waypoints)       # what the points were placed on, to check them by eye
         if info.get('anchored'):
-            print(f'[~] Auto routine: bottom level set from where you are standing (y={py:.3f}).')
+            if self.bottom_y is None:
+                print(f'[~] Auto routine: bottom level set from where you are standing (y={py:.3f}) and remembered.')
+            else:
+                print(f'[~] Auto routine: using the remembered bottom level (y={self.bottom_y:.3f}).')
+            self.bottom_y = config.bottom_y = place_y
         elif info.get('span'):
+            self._forget_bottom()                        # a remembered height that does not fit this map is not used
             lo, hi = info['span']
             print(f'[!] Auto routine: you are at y={py:.3f}, which is not on the map\'s bottom level '
-                  f'({lo:.3f}-{hi:.3f}). Using the default bottom height; for best results stand on '
-                  'the bottom level and press Start again.')
+                  f'({lo:.3f}-{hi:.3f}). Using the default bottom height.')
+            gui = getattr(config, 'gui', None)
+            if gui is not None and hasattr(gui, 'show_toast'):
+                gui.show_toast('Not on the bottom platform',
+                               'The zones were placed from the minimap alone, so the ground height may be a little '
+                               'off. Next time, stand on the bottom level of the map before you start.', 5)
         sequence = []
         for w in waypoints:
             p = Point(

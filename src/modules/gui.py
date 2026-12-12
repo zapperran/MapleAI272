@@ -29,6 +29,7 @@ class GUI:
         self._compact = False                  # which layout is showing; it follows the window size
         self._compact_request = False
         self._notices = []                     # (title, text) pairs waiting to be shown
+        self._toasts = []                      # (title, text, seconds) small popups that close by themselves
         self._sync_job = None
         self._full_size = (width, height)      # the size to come back to when the Compact button is pressed again
         self._full_min = (width, height)       # at least this big (or maximized): the full layout, otherwise compact
@@ -82,7 +83,56 @@ class GUI:
         """Called from other threads: shows a message box on the window's own thread."""
         self._notices.append((title, text))
 
+    def show_toast(self, title, text, seconds=5):
+        """Called from other threads: a small popup that closes by itself after SECONDS (a click closes it sooner).
+        It never takes the keyboard from the game, so it is safe to show while playing."""
+        self._toasts.append((title, text, seconds))
+
+    def _make_toast(self, title, text, seconds):
+        import tkinter as tk
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)                       # no title bar and no focus: the game keeps the keyboard
+        win.attributes('-topmost', True)
+        win.configure(bg=theme.BORDER)
+        body = tk.Frame(win, bg=theme.CARD)
+        body.pack(padx=2, pady=2)
+        tk.Label(body, text=title, bg=theme.CARD, fg=theme.RUBY_LIGHT, font=(theme.FONT, 12, 'bold')).pack(
+            padx=18, pady=(12, 2))
+        tk.Label(body, text=text, bg=theme.CARD, fg=theme.TEXT, font=(theme.FONT, 10, 'bold'), justify='center',
+                 wraplength=360).pack(padx=18, pady=(0, 8))
+        bar = tk.Canvas(body, height=4, width=364, bg=theme.INSET, highlightthickness=0)
+        bar.pack(padx=18, pady=(0, 12))
+        fill = bar.create_rectangle(0, 0, 364, 4, fill=theme.RUBY, width=0)
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        win.geometry(f'{w}x{h}+{(win.winfo_screenwidth() - w) // 2}+{max(20, win.winfo_screenheight() // 8)}')
+        start = time.time()
+
+        def tick():
+            left = 1.0 - (time.time() - start) / max(0.5, seconds)
+            if left <= 0:
+                close()
+                return
+            bar.coords(fill, 0, 0, int(364 * left), 4)
+            win.after(50, tick)
+
+        def close(_e=None):
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        for widget in (win, body) + tuple(body.winfo_children()):
+            widget.bind('<Button-1>', close)
+        tick()
+
     def _poll_requests(self):
+        while self._toasts:
+            title, text, seconds = self._toasts.pop(0)
+            try:
+                self._make_toast(title, text, seconds)
+            except Exception as e:
+                print(f'[!] Could not show the popup: {e}')
         if self._compact_request:
             self._compact_request = False
             self.set_compact(not self._compact)
@@ -276,10 +326,41 @@ class GUI:
 
         self.root.mainloop()
 
+    def _guard_capture(self):
+        """MapleAI reads the minimap from the screen, so a MapleAI window dragged over the game's minimap would be
+        read instead of it (its own panels have the same rounded corners). While this window overlaps the part of the
+        screen where the minimap is looked for, Windows is asked to leave it out of screen captures (the game shows
+        through, and the window looks the same to you). It is back in screenshots as soon as it is moved away."""
+        if os.name != 'nt':
+            return
+        rect = getattr(getattr(config, 'capture', None), 'search_rect', None)
+        if rect is None:
+            return
+        root = self.root
+        left, top = root.winfo_rootx() - 12, root.winfo_rooty() - 40
+        right, bottom = left + root.winfo_width() + 24, top + root.winfo_height() + 52
+        overlap = left < rect[2] and right > rect[0] and top < rect[3] and bottom > rect[1]
+        if overlap == getattr(self, '_hidden_from_capture', None):
+            return
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+            ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11 if overlap else 0)   # WDA_EXCLUDEFROMCAPTURE / none
+            self._hidden_from_capture = overlap
+        except Exception:
+            self._hidden_from_capture = overlap
+
     def _tick_minimap(self):
         """Draws the minimap on the window's own thread (Tk is not meant to be driven from another one).
         It skips the work while another page is showing."""
         started = time.perf_counter()
+        now = time.time()
+        if now - getattr(self, '_guard_at', 0) >= 0.5:
+            self._guard_at = now
+            try:
+                self._guard_capture()
+            except Exception:
+                pass
         try:
             if self.view.minimap.canvas.winfo_ismapped():
                 self.view.minimap.display_minimap()

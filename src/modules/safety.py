@@ -35,6 +35,7 @@ def describe(setting, count):
 CHECK_EVERY = 0.1           # seconds between looks at the minimap
 REACT_AFTER = 0.15          # a dot must be seen on two looks in a row (about 0.2 s): one stray frame does not count
 RESUME_AFTER = 4.0          # seconds with no dots before a paused MapleAI carries on
+MINIMAP_TRUST_AFTER = 3.0     # seconds the minimap has to have been found and checking out before it is read for players or NPCs
 DEATH_EVERY = 0.5           # seconds between looks for the revive window
 DEATH_AFTER = 0.5           # the revive window has to stay for this long
 NPC_SETTLE = 3.0            # after Start, the NPC markers already on the map are counted for this long
@@ -191,10 +192,22 @@ class Safety:
 
     def step(self, now):
         """One look at the minimap and the game. Split out of the loop so it can be tested."""
-        self._watch_players(now)
-        self._watch_events(now)
+        capture = getattr(config, 'capture', None)
+        trusted = getattr(capture, 'trusted', None)
+        minimap_ok = trusted is None or bool(trusted(MINIMAP_TRUST_AFTER))
+        if minimap_ok:
+            self._watch_players(now)
+        else:
+            # The minimap is being measured again, or does not check out: whatever the crop shows right now cannot be
+            # believed, so nothing that reads it is judged, and what was being counted starts over.
+            (self.__dict__.get('_state') or {}).update({'seen': None, 'clear': None})
+            ev = self.__dict__.get('_events')
+            if ev:
+                for k in ('npc_start', 'npc_base', 'npc_since'):
+                    ev.pop(k, None)
+        self._watch_events(now, minimap_ok)               # the revive window is read from the whole screen: always
 
-    def _watch_events(self, now):
+    def _watch_events(self, now, minimap_ok=True):
         """The revive window, and NPC markers that were not on the map when MapleAI started."""
         ev = self.__dict__.setdefault('_events', {})
         if not config.enabled:                              # only while MapleAI is running
@@ -203,7 +216,7 @@ class Safety:
         capture = getattr(config, 'capture', None)
         moved, death = self.settings.get('Moved'), self.settings.get('Death')
         minimap = capture.minimap.get('minimap') if capture is not None and capture.minimap else None
-        if moved != 'Ignore' and minimap is not None and not ev.get('moved_fired'):
+        if moved != 'Ignore' and minimap_ok and minimap is not None and not ev.get('moved_fired'):
             n = count_npcs(minimap)
             if ev.get('npc_start') is None:
                 ev['npc_start'], ev['npc_base'] = now, n

@@ -402,13 +402,14 @@ def _stop_casting():
 # skill waits a moment for the chain to finish, is held a little longer, keeps everything else quiet while it
 # animates, and the long ones are pressed again a few seconds later in case the first press was lost.
 CAST_LEAD = (0.20, 0.32)            # wait before the key, so the chain skill before it has finished
+CHAIN_LEAD = (0.10, 0.18)           # the same wait before the first press of a chained multi-cast skill
 CAST_HOLD = (0.07, 0.11)            # how long the key is held
 CAST_ANIMATION_DEFAULT = 0.45       # seconds nothing else is pressed after a cooldown skill ...
 CAST_ANIMATION = {                  # ... or longer for the skills with a long animation (by Key name)
     'LIGHTNING_SPEAR_MULTISTRIKE': 1.2, 'SHARK_TORPEDO': 0.9, 'THUNDER_WALL_SEA_WAVE': 1.4,
     'TRUE_ARACHNID_REFLECTION': 1.0, 'ERDA_SHOWER': 0.7, 'ERDA_NOVA': 0.6,
 }
-CHARGE_GAP = (0.45, 0.65)           # seconds between two presses of a skill that is cast several times in a row
+CHARGE_GAP = (0.28, 0.40)           # seconds between two presses of a skill that is cast several times in a row
 RECAST_MIN_COOLDOWN = 30            # skills with at least this cooldown get the extra presses ...
 RECAST_AFTER = 3.5                  # ... this many seconds after the first press ...
 RECAST_TRIES = 2                    # ... this many times (a press on a skill that is cooling down does nothing)
@@ -422,7 +423,7 @@ def _press_cooldown_skill(name, extra=False, repeat=False, chained=False):
     """One careful press of a cooldown skill. Returns False if it was cut short by a pause or a rune.
     An extra press (see RECAST_AFTER) is mostly on a skill that is already cooling down, so it does not wait
     for an animation. A repeat is the 2nd, 3rd ... press of a skill that is cast several times in a row."""
-    time.sleep(random.uniform(0.05, 0.12) if (repeat and not chained) else random.uniform(*CAST_LEAD) * (0.6 if extra else 1.0))
+    time.sleep(random.uniform(0.05, 0.12) if (repeat and not chained) else random.uniform(*(CHAIN_LEAD if chained else CAST_LEAD)) * (0.6 if extra else 1.0))
     if _stop_casting():
         return False
     _throttle()

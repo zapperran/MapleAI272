@@ -91,7 +91,19 @@ def _match_corner(frame, template):
 # The minimap window is never bigger than this (px, at scale 1.0), so the bottom-right corner is only
 # searched for that far from the top-left one. Without this limit a rounded corner somewhere else on the
 # screen (a button, another window) could be picked instead, and the "minimap" would be far too big.
-MM_MAX_SIZE = (900, 640)
+MM_MAX_SIZE = (340, 240)
+
+# What a minimap can look like (in the size the game draws it at scale 1.0). Anything else that happens to have two
+# matching corners - for example the MapleAI window's own rounded panels, if it is dragged over the game - is not one.
+MM_WIDTH_RANGE = (100, 340)
+MM_HEIGHT_RANGE = (56, 240)
+MM_ASPECT_RANGE = (1.1, 4.5)
+
+
+def _plausible(size, scale=1.0):
+    w, h = size[0] / scale, size[1] / scale
+    return (MM_WIDTH_RANGE[0] <= w <= MM_WIDTH_RANGE[1] and MM_HEIGHT_RANGE[0] <= h <= MM_HEIGHT_RANGE[1]
+            and MM_ASPECT_RANGE[0] <= w / max(1.0, h) <= MM_ASPECT_RANGE[1])
 
 # Among corner matches that are nearly as good as the best one, the one closest to the top-left corner wins
 MM_CORNER_SLACK = 0.10
@@ -110,7 +122,7 @@ def _nearest_peak(result, slack):
     return (int(xs[i]), int(ys[i])), float(result[ys[i], xs[i]])
 
 
-def _minimap_find(frame):
+def _minimap_find(frame, scales=None):
     """
     Locates the minimap inside FRAME from its two window corners. The bottom-right corner is
     only searched for below and to the right of the top-left one and no further away than the
@@ -125,7 +137,7 @@ def _minimap_find(frame):
         frame = cv2.cvtColor(frame, code)
 
     best = None
-    for s in MM_MATCH_SCALES:
+    for s in (scales or MM_MATCH_SCALES):
         tl_t, br_t = _scaled(MM_TL_TEMPLATE, s), _scaled(MM_BR_TEMPLATE, s)
         if tl_t.shape[0] > frame.shape[0] or tl_t.shape[1] > frame.shape[1]:
             continue
@@ -295,6 +307,9 @@ class Capture:
         self.ready = False
         self.status = 'Starting...'            # what the start-up window shows while it waits
         self.calibrated = False
+        self.stable_since = None               # when the minimap was found and has been checking out fine since
+        self.search_rect = None                # the part of the screen where the minimap corners are looked for
+        self._suspect = False                  # the corners did not check out on the last look
         if getattr(config, 'rune_cooldown', None) is None:
             config.rune_cooldown = RuneCooldown()      # watches the rune cooldown icon in the buff bar
         self.thread = threading.Thread(target=self._main)
@@ -302,6 +317,13 @@ class Capture:
         # Reuse a single buffer for screenshots to avoid allocating 4+ MiB every ~1 ms (ArrayMemoryError).
         self._frame_buffer = None
         self._gc_counter = 0  # Counter for periodic garbage collection
+
+    def trusted(self, age=3.0):
+        """True when the minimap has been found, still checks out, and has been that way for AGE seconds. Alerts that
+        read the minimap (other players, NPCs) wait for this, so a crop that is wrong while the minimap is being
+        measured again can never trigger them."""
+        since = self.stable_since
+        return bool(self.calibrated and not self._suspect and since is not None and time.time() - since >= age)
 
     def start(self):
         """Starts this Capture's thread."""
@@ -365,14 +387,27 @@ class Capture:
                 roi_h = min(h_frame, max(int(h_frame * 0.6), 220))      # room for the biggest minimaps
                 roi_w = min(w_frame, max(int(w_frame * 0.5), 340))
             temp_frame = self.frame[0:roi_h, 0:roi_w]
+            self.search_rect = (self.window['left'], self.window['top'],
+                                self.window['left'] + roi_w, self.window['top'] + roi_h)
             if temp_frame.shape[0] < MMT_HEIGHT or temp_frame.shape[1] < MMT_WIDTH:
                 print('\n[!] Capture area is too small - is the MapleStory window visible and '
                       "titled exactly 'MapleStory'? Retrying in 1 second")
                 time.sleep(1)
                 continue
 
-            mm_tl, mm_br, score, info = _minimap_find(temp_frame)
+            known = getattr(self, '_mm_scale', None)          # the game's size on screen does not change while it runs
+            if known and getattr(self, '_lost_at', None) and time.time() - self._lost_at > 8:
+                known = self._mm_scale = None                 # ... unless it was lost for a long time: look at every size
+            mm_tl, mm_br, score, info = _minimap_find(temp_frame, (known,) if known else None)
+            if score >= MM_MATCH_THRESHOLD and info is not None and not _plausible(
+                    (mm_br[0] - mm_tl[0], mm_br[1] - mm_tl[1]), info[0]):
+                if not getattr(self, '_odd_announced', False):
+                    self._odd_announced = True
+                    print(f'\n[!] Found two corners {mm_br[0] - mm_tl[0]}x{mm_br[1] - mm_tl[1]} px apart, which is '
+                          'not the size of a minimap (another window over the game?). Ignoring them and searching again')
+                score = 0.0
             if score < MM_MATCH_THRESHOLD:
+                self.stable_since = None
                 # Save what MapleAI sees (once per screen position) so a failure can be inspected
                 dumped = getattr(self, '_dumped', set())
                 dump_key = (self.window['left'], self.window['top'])
@@ -395,6 +430,7 @@ class Capture:
                 if getattr(self, '_had_minimap', False):
                     if not getattr(self, '_lost_announced', False):
                         self._lost_announced = True
+                        self._lost_at = time.time()
                         print('\n[~] The minimap is gone for the moment (a loading screen, or something is '
                               'covering it). Searching again until it is back')
                 else:
@@ -422,7 +458,9 @@ class Capture:
                 self._mm_size = size
             elif getattr(self, '_lost_announced', False):
                 print('\n[~] Minimap is back')
-                map_changed = True                  # it vanished and came back: a loading screen, so a new map
+                # It vanished and came back: after a loading screen (a couple of seconds) that is a new map, but a
+                # window that covered it for a moment is not
+                map_changed = time.time() - getattr(self, '_lost_at', 0) >= 2.0
             self._had_minimap, self._lost_announced = True, False
             if map_changed:
                 try:
@@ -432,6 +470,8 @@ class Capture:
             self.minimap_ratio = (mm_br[0] - mm_tl[0]) / (mm_br[1] - mm_tl[1])
             self.minimap_sample = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
             self.calibrated = True
+            self.stable_since, self._suspect, self._odd_announced = time.time(), False, False
+            self._mm_scale = info[0] if info else None
 
             mm_region = {
                 'left': self.window['left'] + mm_tl[0],
@@ -466,13 +506,16 @@ class Capture:
                             scores = _corner_scores(self.frame, info)
                             if any(sc < max(MM_CHECK_FLOOR, base - MM_CHECK_DROP) for sc, base in zip(scores, baseline)):
                                 check_fails += 1
+                                self._suspect = True
                                 if check_fails >= MM_CHECK_FAILS:
                                     print('\n[~] The minimap changed (corner match '
                                           f'{scores[0]:.2f} / {scores[1]:.2f}), measuring it again')
                                     self.calibrated = False
+                                    self.stable_since = None
                                     break
                             else:
                                 check_fails = 0
+                                self._suspect = False
                         # copy so the GUI thread does not hold a reference to the full frame
                         minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]].copy()
                     else:
