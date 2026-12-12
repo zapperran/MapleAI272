@@ -10,15 +10,15 @@ character on the minimap, and plays by pressing keys, following a route of point
 
 **View:** the live minimap, the Live panel, the Activity Log and the attack speed presets.
 
-![View tab](docs/screenshots/view.png)
+![View tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/view.png?raw=true&v=2)
 
 **Edit:** the minimap with its zones, the routine and the recorded positions.
 
-![Edit tab](docs/screenshots/edit.png)
+![Edit tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/edit.png?raw=true&v=2)
 
 **Settings:** the skills table, controls, item buffs, pets and the Safety card.
 
-![Settings tab](docs/screenshots/settings.png)
+![Settings tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/settings.png?raw=true&v=2)
 
 ## What it does
 
