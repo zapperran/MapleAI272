@@ -291,7 +291,7 @@ def _line_thickness(gray, y, a, b):
     return hi - lo + 1
 
 
-def _surface_platforms(img, min_width=None):
+def _surface_platforms(img, min_width=None, boost=False):
     """Top surfaces of the platforms in a live minimap image: [{'x0', 'x1', 'top', 'cols'}] in the image's pixels
     ('cols' are the columns where the surface really is, so a gap between two pieces is not stood on).
     A platform is a long horizontal edge: its surface is lighter than what is above it (a lit platform on a dark
@@ -302,6 +302,10 @@ def _surface_platforms(img, min_width=None):
     if img.ndim == 3 and img.shape[2] == 4:
         img = img[:, :, :3]
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if boost:                                          # a dim map (dark platforms on black): stretch the contrast first
+        top = float(np.percentile(gray, 99.5))
+        if 20 < top < 150:
+            gray = np.clip(gray.astype(np.float32) * min(3.0, 190.0 / top), 0, 255).astype(np.uint8)
     h_img, w_img = gray.shape[:2]
     wide_w = min_width or max(24, int(w_img * 0.15))
     narrow_w = max(10, wide_w // 2)                      # short platforms count when their edge is very clear
@@ -433,6 +437,8 @@ def _pick_zones(surf, lowest, budget):
 def _live_surface_waypoints(img, player_y):
     """Waypoints on the live minimap's platform surfaces (0-1 positions), or None to use the blob method."""
     surf = _surface_platforms(img)
+    if len(surf) < 3:                                    # a dim map: try again with the contrast stretched
+        surf = _surface_platforms(img, boost=True)
     if len(surf) < 3:
         return None
     ah, aw = img.shape[:2]
