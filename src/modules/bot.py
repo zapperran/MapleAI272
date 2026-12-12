@@ -92,11 +92,6 @@ class Bot(Configurable):
         while True:
             # No routine file needed: with nothing loaded (or auto.csv), the waypoints are built from the minimap
             routine = config.routine
-            selected = getattr(config, 'selected_minimap_path', None)
-            if (len(routine) > 0 and getattr(routine, 'auto_source', None) and selected
-                    and os.path.abspath(selected) != os.path.abspath(routine.auto_source)):
-                routine.set([])                     # a different minimap was chosen: build new waypoints for it
-                routine.auto_source = None
             wants_auto = getattr(routine, 'auto_mode', False) or not getattr(routine, 'path', '')
             if config.enabled and self.command_book is not None and wants_auto and len(routine) == 0:
                 done = routine.resolve_auto_routine(

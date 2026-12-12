@@ -240,7 +240,9 @@ class Routine:
         if self._autosave_off or self.path or self.auto_mode or self.auto_source:
             return
         try:
-            k = self.cache_key or mapcache.key(getattr(config, 'selected_minimap_path', None))
+            k = self.cache_key or mapcache.live_key()
+            if not k:
+                return                          # no minimap to name the map by yet
             self.cache_key = k
             if self.sequence:
                 mapcache.write(k, self._encode())
@@ -265,14 +267,9 @@ class Routine:
             self._auto_waits = 0
             settings.skill_rotation_mode = False
             config.layout = None                         # the new map gets its own walking paths
-            config.selected_minimap_path = None          # the old map's picture would place the points wrongly
             gui = getattr(config, 'gui', None)
             if gui is not None:
                 gui.set_routine(self.display)
-                try:
-                    gui.view.status.set_minimap('')
-                except Exception:
-                    pass
             print('\n[~] New map: the old points were cleared. They are placed again automatically '
                   'when you stand on the bottom level and start')
         except Exception as e:
@@ -281,35 +278,42 @@ class Routine:
             self._autosave_off -= 1
             self.dirty = False
 
-    def switch_map(self):
-        """Called when a minimap is picked (or restored at start-up): puts away the previous map's points
-        (they were saved as they changed) and loads the saved points of the newly selected map, if it has
-        any. A routine file loaded by hand is left alone."""
+    def load_saved_for_map(self):
+        """Loads the points saved for the map that is on screen (found by its minimap), if it has any, and its
+        learned walking paths. A routine file loaded by hand is left alone. Returns True if saved points were loaded."""
         if self.path:
-            return
-        k = mapcache.key(getattr(config, 'selected_minimap_path', None))
+            return False
+        k = mapcache.live_key()
+        if not k:
+            return False
+        loaded = False
         self._autosave_off += 1
         try:
-            self.sequence, self.display, self.labels = [], [], {}
-            self.index, self.dirty = 0, False
-            self.auto_mode, self.auto_source = False, None
-            self.cache_key = k
-            config.gui.set_routine(self.display)
             if config.bot is not None and getattr(config.bot, 'command_book', None) is not None:
-                config.layout = Layout.load(k + '.csv')       # learned walking paths are kept per map too
                 if mapcache.exists(k):
+                    self.sequence, self.display, self.labels = [], [], {}
+                    self.index = 0
+                    self.cache_key = k
+                    config.layout = Layout.load(k + '.csv')       # learned walking paths are kept per map too
                     self.compile(mapcache.path(k))
                     for c in self.sequence:
                         if isinstance(c, Jump):
                             c.bind()
                     settings.skill_rotation_mode = True
                     settings.skill_rotation_duration = float(getattr(settings, 'skill_rotation_duration', 5.0) or 5.0)
-                    print(f'\n[~] Loaded {len(self.sequence)} saved points for {k}.')
+                    self.auto_mode, self.auto_source = False, None
+                    print(f'\n[~] Loaded {len(self.sequence)} saved points for this map.')
+                    loaded = bool(self.sequence)
         except Exception as e:
-            print(f'[!] Could not load the saved points for {k}: {e}')
+            print(f'[!] Could not load the saved points for this map: {e}')
         finally:
             self._autosave_off -= 1
             self.dirty = False
+        return loaded
+
+    def switch_map(self):
+        """Kept for older callers: the points of the map on screen are loaded when MapleAI starts."""
+        self.load_saved_for_map()
 
     def save(self, file_path):
         """Encodes and saves the current Routine at location PATH."""
@@ -434,8 +438,7 @@ class Routine:
 
     def resolve_auto_routine(self, skill_rotation_duration=5.0, move_tolerance=0.075):
         """
-        Resolve auto routine: if a minimap was selected via File > Load Minimap, use it and skip OCR.
-        Otherwise match current game minimap to a PNG in assets/minimaps (OCR), then build waypoints.
+        Resolve auto routine: use the points saved for this map if there are any. Otherwise match current game minimap to a PNG in assets/minimaps (OCR), then build waypoints.
         If no asset matches, use the live minimap from config.capture. Sets sequence to Points with
         SkillRotation at each; enables skill_rotation_mode. Call when bot is enabled and auto_mode is True.
         """
@@ -469,13 +472,10 @@ class Routine:
             return False
         self._auto_waits = 0
 
-        # User selected a minimap (File > Load Minimap): use it directly, no OCR
-        selected = getattr(config, 'selected_minimap_path', None)
-        if selected and os.path.isfile(selected):
-            map_path = selected
-            waypoints, info = live_waypoints_from_map_path(map_path, live_w, live_h, py)
-            print('\n[~] Auto routine: using selected minimap (OCR skipped).')
-        else:
+        if self.load_saved_for_map():            # points you placed on this map before are used as they are
+            return True
+
+        if True:
             # No selection: use frame + OCR to match a map, or live minimap
             frame = config.capture.frame if config.capture else None
             minimap = config.capture.get_minimap_from_frame(frame) if config.capture and frame is not None else None
@@ -496,7 +496,7 @@ class Routine:
         if not waypoints:
             print('\n[!] Auto routine: no waypoints (no platforms detected on minimap).')
             return False
-        if not (selected and os.path.isfile(selected)) and not map_path:
+        if not map_path:
             _save_placement_debug(live, waypoints)       # what the points were placed on, to check them by eye
         if info.get('anchored'):
             print(f'[~] Auto routine: bottom level set from where you are standing (y={py:.3f}).')
@@ -519,7 +519,7 @@ class Routine:
         self.index = 0
         self.auto_mode = False
         self.auto_source = map_path
-        layout_name = mapcache.key(map_path) + '.csv'
+        layout_name = (mapcache.key(map_path) if map_path else (mapcache.live_key() or 'default')) + '.csv'
         if config.layout is None or getattr(config.layout, 'name', None) != os.path.splitext(layout_name)[0]:
             config.layout = Layout.load(layout_name)     # Move needs a layout; kept per map
         settings.skill_rotation_mode = True

@@ -21,7 +21,7 @@ character on the minimap, and plays by pressing keys, following a route of point
 - **Works for many classes.** There is a command book for every class on [Grandis Library](https://www.grandislibrary.com/classes),
   with the damaging active skills of each job, including V and HEXA versions. Open **Settings > Skills** to add or
   remove skills, change their keys, cooldowns and roles, or clear a key you don't use.
-- **Remembers things.** Your points are saved per map, along with your last command book and minimap, your skill
+- **Remembers things.** Your points are saved per map, along with your last command book, your skill
   list and your key bindings. They are all there again the next time you start.
 - **Plays sounds.** One sound when it starts, another when it stops and another when a rune appears.
 
@@ -33,7 +33,7 @@ character on the minimap, and plays by pressing keys, following a route of point
   current position and a list of recorded positions. Recording a position can add it to the routine for you.
 - **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), your in-game key bindings,
   item buffs, pets and the skills table.
-- **File:** load a command book, a routine or a minimap. **Update:** keep this folder in sync with your GitHub repo.
+- **File:** load a command book or a routine. **Update:** keep this folder in sync with your GitHub repo.
 - **Compact mode:** the round button between the menus and the tabs (or its hotkey, F6 by default) shrinks the
   window to just the essentials of each tab and back. The layout follows the window size: drag the edges and it
   switches when the window gets small, and a maximized window always shows the full layout. In compact mode the
@@ -58,9 +58,10 @@ character on the minimap, and plays by pressing keys, following a route of point
 
 Move your character to a spot, press the **Record position** key (F7 by default) and a point is added at that
 spot. Use points on the platforms you want to hunt on, in a loop. Selecting a point in the Edit tab shows its
-details and lets you change them. The Minimap dropdown in the View tab is optional: if you pick a minimap picture
-from `assets/minimaps` and have no points, MapleAI builds a rough set of waypoints from it. Points you place
-yourself are always used first.
+details and lets you change them. You don't have to place points at all: when you press Start on a map with no saved
+points, MapleAI reads the live minimap, finds the platforms and places the points itself (stand on the bottom
+level first). It also does this again by itself after a map change. Points you place yourself are saved for that
+map (MapleAI recognises a map by how its minimap looks) and are used first when you come back.
 
 ## Keeping it up to date
 

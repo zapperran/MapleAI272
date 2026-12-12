@@ -211,7 +211,6 @@ class GUI:
             return
         cb_path = data.get('command_book', '')
         routine_path = data.get('routine', '')
-        minimap_path = data.get('minimap', '')
         if cb_path and os.path.isfile(cb_path):
             try:
                 config.bot.load_commands(cb_path)
@@ -227,11 +226,7 @@ class GUI:
                 config.routine.load(routine_path)
             except Exception:
                 has_file = False
-        if minimap_path and os.path.isfile(minimap_path):
-            config.selected_minimap_path = minimap_path
-            config.gui.view.status.set_minimap(os.path.basename(minimap_path))
-        if not has_file:
-            config.routine.switch_map()
+        # (the points of the map on screen are loaded when MapleAI starts, see Routine.load_saved_for_map)
 
     def set_routine(self, arr):
         self.routine_var.set(arr)
