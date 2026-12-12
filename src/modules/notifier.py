@@ -72,6 +72,7 @@ class Notifier:
 
     def __init__(self):
         """Initializes this Notifier object's main thread."""
+        self._rune_waiting = False          # a rune is on the map but the rune cooldown is still running
 
         pygame.mixer.init()
         self.mixer = pygame.mixer.music
@@ -212,11 +213,35 @@ class Notifier:
         picture, so it is cheap, and it runs apart from the slower full-screen checks in _main."""
 
         while True:
+            cooldown = getattr(config, 'rune_cooldown', None)
+            on_cd = cooldown is not None and cooldown.active
+            if config.enabled and config.bot.rune_active and on_cd and not getattr(config.bot, 'rune_claiming', False):
+                config.bot.rune_active = False      # the cooldown started or is still running: forget this rune
             if config.enabled and not config.bot.rune_active:
                 minimap = config.capture.minimap.get('minimap') if config.capture.minimap else None
                 if minimap is not None and config.routine.sequence:
                     filtered = utils.filter_color(minimap, RUNE_RANGES)
                     matches = utils.multi_match(filtered, RUNE_TEMPLATE, threshold=0.9)
+                    if matches and cooldown is not None:
+                        # A rune is on the map: look at the buff bar right now (not the 0.2 s old snapshot), so a
+                        # rune that spawned during the cooldown is skipped without walking to it.
+                        try:
+                            cooldown.update(config.capture.frame, min_interval=0.15)
+                        except Exception:
+                            pass
+                        on_cd = cooldown.active
+                    if matches and on_cd:
+                        # Keep watching: the moment the cooldown ends this loop takes the rune (it is still there).
+                        if not self._rune_waiting:
+                            self._rune_waiting = True
+                            print('\n[~] A rune is up, but the rune cooldown is running: waiting for it to end '
+                                  'and fighting meanwhile')
+                        matches = None
+                    elif matches and self._rune_waiting:
+                        self._rune_waiting = False
+                        print('\n[~] The rune cooldown ended: going for the rune')
+                    if not matches and not on_cd:
+                        self._rune_waiting = False
                     if matches:
                         abs_rune_pos = (matches[0][0], matches[0][1])
                         config.bot.rune_pos = utils.convert_to_relative(abs_rune_pos, minimap)

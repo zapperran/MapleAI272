@@ -329,6 +329,13 @@ class Bot(Configurable):
             press(self.config['Interact'], 1, down_time=0.2)        # Inherited from Configurable
             time.sleep(0.4)
             rune_frame = config.capture.frame
+            cooldown = getattr(config, 'rune_cooldown', None)
+            if cooldown is not None and cooldown.on_interact(rune_frame):
+                # The game says the rune cannot be used yet (the buff icon was not recognised): give up on it
+                # for now instead of retrying, and carry on fighting.
+                self.rune_active = False
+                config.attack_paused = False
+                return
             solution = self.rune_solver.solve(rune_frame)
 
             print(f"Solution {i}: {solution}")

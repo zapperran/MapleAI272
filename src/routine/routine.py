@@ -54,6 +54,20 @@ def dirty(func):
     return f
 
 
+def _save_placement_debug(live, waypoints):
+    """Saves placement_debug.png: the live minimap, enlarged, with the placed points drawn on it."""
+    try:
+        import cv2
+        img = live if live.ndim == 3 else cv2.cvtColor(live, cv2.COLOR_GRAY2BGR)
+        k = max(1, int(round(600 / img.shape[1])))
+        big = cv2.resize(img[:, :, :3], None, fx=k, fy=k, interpolation=cv2.INTER_NEAREST)
+        for w in waypoints:
+            cv2.circle(big, (int(w['x'] * img.shape[1] * k), int(w['y'] * img.shape[0] * k)), 4 * k, (255, 255, 0), 1)
+        cv2.imwrite('placement_debug.png', big)
+    except Exception:
+        pass
+
+
 class Routine:
     """Describes a routine file in Auto Maple's custom 'machine code'."""
 
@@ -234,6 +248,38 @@ class Routine:
                 mapcache.forget(k)      # every point deleted: the next start builds them automatically again
         except Exception as e:
             print(f'[!] Could not save the points for this map: {e}')
+
+    def minimap_changed(self):
+        """Called by the capture when the minimap changed (another map, or a loading screen came and went):
+        the points placed for the old map are put away, the old map's minimap picture is let go, and the next
+        time MapleAI runs the points are placed automatically again for the new map. A routine file that was
+        loaded by hand is left alone. The old map's saved points stay on disk (for when that map is picked)."""
+        if self.path:
+            return
+        self._autosave_off += 1
+        try:
+            self.sequence, self.display, self.labels = [], [], {}
+            self.index, self.dirty = 0, False
+            self.auto_mode, self.auto_source = True, None
+            self.cache_key = None
+            self._auto_waits = 0
+            settings.skill_rotation_mode = False
+            config.layout = None                         # the new map gets its own walking paths
+            config.selected_minimap_path = None          # the old map's picture would place the points wrongly
+            gui = getattr(config, 'gui', None)
+            if gui is not None:
+                gui.set_routine(self.display)
+                try:
+                    gui.view.status.set_minimap('')
+                except Exception:
+                    pass
+            print('\n[~] New map: the old points were cleared. They are placed again automatically '
+                  'when you stand on the bottom level and start')
+        except Exception as e:
+            print(f'[!] Could not clear the points for the new map: {e}')
+        finally:
+            self._autosave_off -= 1
+            self.dirty = False
 
     def switch_map(self):
         """Called when a minimap is picked (or restored at start-up): puts away the previous map's points
@@ -450,6 +496,8 @@ class Routine:
         if not waypoints:
             print('\n[!] Auto routine: no waypoints (no platforms detected on minimap).')
             return False
+        if not (selected and os.path.isfile(selected)) and not map_path:
+            _save_placement_debug(live, waypoints)       # what the points were placed on, to check them by eye
         if info.get('anchored'):
             print(f'[~] Auto routine: bottom level set from where you are standing (y={py:.3f}).')
         elif info.get('span'):

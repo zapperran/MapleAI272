@@ -216,6 +216,117 @@ def _platforms(img):
     return found
 
 
+# ---- platforms of the LIVE minimap: where the surface really is ------------------------------------
+# The blob method above works on clean map pictures. A live minimap is noisy (glow, mobs, rope), and a blob's
+# centre then lands in empty air: points "float" above platforms or sit between two of them. So for the live
+# minimap the platforms are found by their TOP SURFACE: a lit row of pixels right under dark ones. The point is
+# put on the surface itself (the player's marker sits a few pixels above it) and nowhere else.
+SURFACE_STAND = 4.0         # live-minimap px from the surface up to the marker's centre when standing on it
+
+
+def _surface_platforms(img, min_width=None):
+    """Top surfaces of the platforms in a live minimap image: [{'x0', 'x1', 'top'}] in the image's pixels."""
+    if img is None:
+        return []
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[:, :, :3]
+    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    h_img, w_img = gray.shape[:2]
+    min_w = min_width or max(16, int(w_img * 0.09))
+    g = gray.astype(np.int16)
+    bg = float(np.median(gray))
+    up = np.zeros_like(g)
+    up[2:] = g[:-2]                                                       # the pixel two rows above
+    e = (((g - up) >= 8) & (g >= bg + 8)).astype(np.uint8)                # lit pixel under a dark one
+    e = cv2.morphologyEx(e, cv2.MORPH_CLOSE, np.ones((1, 7), np.uint8))   # bridge gaps in a ragged edge
+    e = cv2.morphologyEx(e, cv2.MORPH_OPEN, np.ones((1, 9), np.uint8))    # only long horizontal runs
+
+    runs = []                                                             # (row, x0, x1)
+    for y in range(h_img):
+        xs = np.flatnonzero(e[y])
+        if xs.size == 0:
+            continue
+        starts = np.concatenate(([xs[0]], xs[np.flatnonzero(np.diff(xs) > 1) + 1]))
+        ends = np.concatenate((xs[np.flatnonzero(np.diff(xs) > 1)], [xs[-1]]))
+        for a, b in zip(starts, ends):
+            if b - a + 1 < min_w or y < 3 or y > h_img - 5:
+                continue
+            surface = g[y:y + 2, a:b + 1].mean()                          # a real surface is a clearly lit line
+            above = g[y - 3:y - 1, a:b + 1].mean()                        # with a darker strip right over it
+            if surface - above >= 12 and surface >= bg + 12:
+                runs.append((y, int(a), int(b)))
+    kept = []
+    for y, a, b in runs:
+        n = b - a
+        beaten = False
+        for y2, a2, b2 in runs:
+            if (y2, a2, b2) == (y, a, b) or abs(y2 - y) > 2 or min(b, b2) <= max(a, a2):
+                continue
+            n2 = b2 - a2
+            if n2 > n or (n2 == n and y2 < y):                            # the longer (then the upper) one wins
+                beaten = True
+                break
+        if not beaten:
+            kept.append((y, a, b))
+
+    out = []
+    for y, a, b in kept:
+        lit = g[y:y + 3].max(axis=0) >= bg + 8                            # follow the surface past a mob or marker
+        x0, x1, gap = a, b, 0
+        x = a
+        while x > 0 and gap <= 6:
+            x -= 1
+            gap = 0 if lit[x] else gap + 1
+            if lit[x]:
+                x0 = x
+        x, gap = b, 0
+        while x < len(lit) - 1 and gap <= 6:
+            x += 1
+            gap = 0 if lit[x] else gap + 1
+            if lit[x]:
+                x1 = x
+        out.append({'x0': x0, 'x1': x1, 'top': float(y)})
+    return sorted(out, key=lambda p: p['top'])
+
+
+def _live_surface_waypoints(img, player_y):
+    """Waypoints on the live minimap's platform surfaces (0-1 positions), or None to use the blob method."""
+    surf = _surface_platforms(img)
+    if len(surf) < 2:
+        return None
+    ah, aw = img.shape[:2]
+    scale_y = (lambda v: min(0.98, max(0.02, v / ah)))
+    scale_x = (lambda v: (v + 0.5) / aw)
+    if player_y is not None:
+        # The bot is started standing on the bottom level: the ground is the surface right under the marker,
+        # and anything detected below it (glow, the minimap's own border) is not a platform.
+        under = [p for p in surf if p['top'] - SURFACE_STAND >= player_y * ah - 5 and p['top'] - player_y * ah <= 16]
+        if not under:
+            return None
+        lowest = min(under, key=lambda p: p['top'])
+        surf = [p for p in surf if p['top'] <= lowest['top'] + 2]
+    else:
+        lowest = max(surf, key=lambda p: p['top'])
+    if lowest['top'] < ah * 0.62 or lowest['x1'] - lowest['x0'] < aw * 0.2:
+        return None                          # no believable ground found: let the older method place the points
+    info = {'anchored': False, 'span': (scale_y(lowest['top'] - SURFACE_STAND - 4), scale_y(lowest['top'] + 4))}
+    if player_y is not None and info['span'][0] - 0.01 <= player_y <= info['span'][1]:
+        bottom_y, info['anchored'] = player_y, True
+    else:
+        bottom_y = scale_y(lowest['top'] - SURFACE_STAND)
+    out = []
+    for p in surf:
+        width = p['x1'] - p['x0']
+        if p is lowest:
+            for frac in (0.25, 0.5, 0.75):
+                out.append({'x': round(scale_x(p['x0'] + width * frac), 4), 'y': round(bottom_y, 4),
+                            'is_bottom_platform': True})
+        else:
+            out.append({'x': round(scale_x(p['x0'] + width / 2), 4),
+                        'y': round(scale_y(p['top'] - SURFACE_STAND), 4), 'is_bottom_platform': False})
+    return out, info
+
+
 def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
                    crop_top=0, crop_bottom=0, crop_left=0, crop_right=0):
     """
@@ -231,6 +342,10 @@ def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
     if img is not None and (crop_top or crop_bottom or crop_left or crop_right):
         h0, w0 = img.shape[:2]
         img = img[crop_top:h0 - crop_bottom, crop_left:w0 - crop_right]
+    if same_space and img is not None:
+        found = _live_surface_waypoints(img, player_y)       # the live minimap: points sit on the real surface
+        if found is not None:
+            return found
     plats = _platforms(img)
     info = {'anchored': False, 'span': None}
     if not plats:

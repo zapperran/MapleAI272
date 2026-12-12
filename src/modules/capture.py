@@ -9,6 +9,7 @@ import mss
 import mss.windows
 import numpy as np
 from src.common import config, utils
+from src.modules.runecooldown import RuneCooldown
 from ctypes import wintypes
 user32 = ctypes.windll.user32
 user32.SetProcessDPIAware()
@@ -90,7 +91,7 @@ def _match_corner(frame, template):
 # The minimap window is never bigger than this (px, at scale 1.0), so the bottom-right corner is only
 # searched for that far from the top-left one. Without this limit a rounded corner somewhere else on the
 # screen (a button, another window) could be picked instead, and the "minimap" would be far too big.
-MM_MAX_SIZE = (620, 430)
+MM_MAX_SIZE = (900, 640)
 
 # Among corner matches that are nearly as good as the best one, the one closest to the top-left corner wins
 MM_CORNER_SLACK = 0.10
@@ -109,13 +110,14 @@ def _nearest_peak(result, slack):
     return (int(xs[i]), int(ys[i])), float(result[ys[i], xs[i]])
 
 
-def _minimap_bounds(frame):
+def _minimap_find(frame):
     """
     Locates the minimap inside FRAME from its two window corners. The bottom-right corner is
     only searched for below and to the right of the top-left one and no further away than the
     biggest possible minimap, and the nearest good match wins, so it cannot match look-alike
     edges elsewhere on the screen.
-    :return: (mm_tl, mm_br, min_score)
+    :return: (mm_tl, mm_br, min_score, info) where info = (scale, tl, br, tl_score, br_score) describes
+             the corner matches, so they can be checked again later (see _corner_scores)
     """
 
     if frame.ndim == 3:
@@ -140,17 +142,51 @@ def _minimap_bounds(frame):
         # the original size is preferred: another scale has to be clearly better to win
         rank = score - 0.03 * abs(np.log2(s))
         if best is None or rank > best[0]:
-            best = (rank, score, s, tl, br)
+            best = (rank, score, s, tl, br, tl_score, br_score)
 
     if best is None:
-        return (0, 0), (PT_WIDTH, PT_HEIGHT), 0.0
-    _, score, s, tl, br = best
+        return (0, 0), (PT_WIDTH, PT_HEIGHT), 0.0, None
+    _, score, s, tl, br, tl_score, br_score = best
     mm_tl = (tl[0] + round(MM_TL_OFFSET[0] * s), tl[1] + round(MM_TL_OFFSET[1] * s))
     mm_br = (
         max(mm_tl[0] + PT_WIDTH, br[0] - round(MM_BR_OFFSET[0] * s)),
         max(mm_tl[1] + PT_HEIGHT, br[1] - round(MM_BR_OFFSET[1] * s))
     )
+    return mm_tl, mm_br, score, (s, tl, br, tl_score, br_score)
+
+
+def _minimap_bounds(frame):
+    """(mm_tl, mm_br, min_score) of the minimap in FRAME. See _minimap_find."""
+    mm_tl, mm_br, score, _ = _minimap_find(frame)
     return mm_tl, mm_br, score
+
+
+# How far the corner scores may drop from what they were when the minimap was found, before it counts as
+# "the minimap changed" (a different map has a different minimap size), and how often that is checked.
+MM_CHECK_EVERY = 1.0
+MM_CHECK_DROP = 0.07
+MM_CHECK_FLOOR = 0.5
+MM_CHECK_FAILS = 2              # in a row, so one odd frame (a tooltip, a flash) is not enough
+
+
+def _corner_scores(frame, info):
+    """Scores of the two window corners at the places where they were found (a tiny search, much cheaper
+    than finding them again). If the minimap got bigger or smaller the bottom-right corner is no longer
+    there and its score collapses."""
+    s, tl, br, _, _ = info
+    out = []
+    tl_t, br_t = _scaled(MM_TL_TEMPLATE, s), _scaled(MM_BR_TEMPLATE, s)
+    for tpl, x, y in ((tl_t, tl[0], tl[1]), (br_t, br[0] - br_t.shape[1], br[1] - br_t.shape[0])):
+        h, w = tpl.shape[:2]
+        x0, y0 = max(0, x - 3), max(0, y - 3)
+        patch = frame[y0:y + h + 3, x0:x + w + 3]
+        if patch.shape[0] < h or patch.shape[1] < w:
+            out.append(0.0)
+            continue
+        if patch.ndim == 3:
+            patch = cv2.cvtColor(patch, cv2.COLOR_BGRA2GRAY if patch.shape[2] == 4 else cv2.COLOR_BGR2GRAY)
+        out.append(float(cv2.matchTemplate(patch, tpl, cv2.TM_CCOEFF_NORMED).max()))
+    return out
 
 
 def _live_path():
@@ -258,6 +294,8 @@ class Capture:
 
         self.ready = False
         self.calibrated = False
+        if getattr(config, 'rune_cooldown', None) is None:
+            config.rune_cooldown = RuneCooldown()      # watches the rune cooldown icon in the buff bar
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
         # Reuse a single buffer for screenshots to avoid allocating 4+ MiB every ~1 ms (ArrayMemoryError).
@@ -322,8 +360,8 @@ class Capture:
                 # The game may not fill the monitor, so search the whole screen
                 roi_h, roi_w = h_frame, w_frame
             else:
-                roi_h = min(h_frame, max(int(h_frame * 0.3), 220))
-                roi_w = min(w_frame, max(int(w_frame * 0.3), 340))
+                roi_h = min(h_frame, max(int(h_frame * 0.6), 220))      # room for the biggest minimaps
+                roi_w = min(w_frame, max(int(w_frame * 0.5), 340))
             temp_frame = self.frame[0:roi_h, 0:roi_w]
             if temp_frame.shape[0] < MMT_HEIGHT or temp_frame.shape[1] < MMT_WIDTH:
                 print('\n[!] Capture area is too small - is the MapleStory window visible and '
@@ -331,9 +369,9 @@ class Capture:
                 time.sleep(1)
                 continue
 
-            mm_tl, mm_br, score = _minimap_bounds(temp_frame)
+            mm_tl, mm_br, score, info = _minimap_find(temp_frame)
             if score < MM_MATCH_THRESHOLD:
-                # Save what the bot sees (once per screen position) so a failure can be inspected
+                # Save what MapleAI sees (once per screen position) so a failure can be inspected
                 dumped = getattr(self, '_dumped', set())
                 dump_key = (self.window['left'], self.window['top'])
                 if dump_key not in dumped:
@@ -343,7 +381,7 @@ class Capture:
                     try:
                         small = temp_frame[0:540, 0:960]
                         cv2.imwrite(dump_path, cv2.cvtColor(small, cv2.COLOR_BGRA2BGR))
-                        print(f'\n[~] Saved what the bot sees to {dump_path}')
+                        print(f'\n[~] Saved what MapleAI sees to {dump_path}')
                     except Exception as e:
                         print(f'\n[!] Could not save {dump_path}: {e}')
                 if use_monitor and len(monitors) > 1:
@@ -352,10 +390,16 @@ class Capture:
                     self._monitor_misses = getattr(self, '_monitor_misses', 0) + 1
                     if self._monitor_misses % len(monitors):
                         continue
-                print('\n[!] Could not find the minimap (best corner match '
-                      f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
-                      '(not the login screen), and make sure nothing covers the top-left of '
-                      'the game, including the MapleAI window. Retrying in 1 second')
+                if getattr(self, '_had_minimap', False):
+                    if not getattr(self, '_lost_announced', False):
+                        self._lost_announced = True
+                        print('\n[~] The minimap is gone for the moment (a loading screen, or something is '
+                              'covering it). Searching again until it is back')
+                else:
+                    print('\n[!] Could not find the minimap (best corner match '
+                          f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
+                          '(not the login screen), and make sure nothing covers the top-left of '
+                          'the game, including the MapleAI window. Retrying in 1 second')
                 time.sleep(1)
                 continue
             if use_monitor:
@@ -363,6 +407,24 @@ class Capture:
                 self._monitor_misses = 0
                 print(f'\n[~] Found the minimap on monitor {idx + 1}')
 
+            size = (mm_br[0] - mm_tl[0], mm_br[1] - mm_tl[1])
+            map_changed = False
+            if getattr(self, '_mm_size', None) != size:
+                if getattr(self, '_mm_size', None) is not None or getattr(self, '_had_minimap', False):
+                    print(f'\n[~] Minimap found again: {size[0]}x{size[1]} px (the map changed it)')
+                    map_changed = True
+                else:
+                    print(f'\n[~] Minimap found: {size[0]}x{size[1]} px')
+                self._mm_size = size
+            elif getattr(self, '_lost_announced', False):
+                print('\n[~] Minimap is back')
+                map_changed = True                  # it vanished and came back: a loading screen, so a new map
+            self._had_minimap, self._lost_announced = True, False
+            if map_changed:
+                try:
+                    config.routine.minimap_changed()
+                except Exception as e:
+                    print(f'[!] Could not reset the points for the new map: {e}')
             self.minimap_ratio = (mm_br[0] - mm_tl[0]) / (mm_br[1] - mm_tl[1])
             self.minimap_sample = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
             self.calibrated = True
@@ -373,6 +435,8 @@ class Capture:
                 'width': mm_br[0] - mm_tl[0],
                 'height': mm_br[1] - mm_tl[1],
             }
+            baseline = (info[3], info[4]) if info else None
+            next_check, check_fails = time.time() + MM_CHECK_EVERY, 0
             with mss.mss() as self.sct:
                 next_full = 0.0
                 while True:
@@ -387,6 +451,24 @@ class Capture:
                         if self.frame is None:
                             continue
                         next_full = now + (FULL_FRAME_EVERY if running else FULL_FRAME_EVERY_IDLE)
+                        try:
+                            config.rune_cooldown.update(self.frame)     # is the rune cooldown icon showing?
+                        except Exception:
+                            pass
+                        if baseline and now >= next_check:
+                            # Are the minimap's corners still where they were? A map with a different
+                            # minimap size moves them: then it is found again from scratch.
+                            next_check = now + MM_CHECK_EVERY
+                            scores = _corner_scores(self.frame, info)
+                            if any(sc < max(MM_CHECK_FLOOR, base - MM_CHECK_DROP) for sc, base in zip(scores, baseline)):
+                                check_fails += 1
+                                if check_fails >= MM_CHECK_FAILS:
+                                    print('\n[~] The minimap changed (corner match '
+                                          f'{scores[0]:.2f} / {scores[1]:.2f}), measuring it again')
+                                    self.calibrated = False
+                                    break
+                            else:
+                                check_fails = 0
                         # copy so the GUI thread does not hold a reference to the full frame
                         minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]].copy()
                     else:

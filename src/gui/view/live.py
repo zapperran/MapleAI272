@@ -60,7 +60,10 @@ class Live(LabelFrame):
             pass
         v['Heading to'].set(heading if config.enabled else '-')
 
-        if bot is not None and bot.rune_active:
+        cooldown = getattr(config, 'rune_cooldown', None)
+        if cooldown is not None and cooldown.active:
+            v['Rune'].set('on cooldown')
+        elif bot is not None and bot.rune_active:
             v['Rune'].set(f'active at {bot.rune_pos[0]:.2f}, {bot.rune_pos[1]:.2f}')
         else:
             v['Rune'].set('none')
