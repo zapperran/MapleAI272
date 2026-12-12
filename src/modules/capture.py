@@ -293,6 +293,7 @@ class Capture:
         }
 
         self.ready = False
+        self.status = 'Starting...'            # what the start-up window shows while it waits
         self.calibrated = False
         if getattr(config, 'rune_cooldown', None) is None:
             config.rune_cooldown = RuneCooldown()      # watches the rune cooldown icon in the buff bar
@@ -333,6 +334,7 @@ class Capture:
                 self.window['top'] = mon['top']
                 self.window['width'] = mon['width']
                 self.window['height'] = mon['height']
+                self.status = 'The game window was not found, so the whole screen is searched for the minimap.'
                 if not getattr(self, '_warned_no_window', False):
                     print(f"\n[!] No window titled {' / '.join(GAME_WINDOW_TITLES)} found - "
                           f'searching all {len(monitors)} monitor(s) for the minimap instead')
@@ -396,6 +398,8 @@ class Capture:
                         print('\n[~] The minimap is gone for the moment (a loading screen, or something is '
                               'covering it). Searching again until it is back')
                 else:
+                    self.status = (f'Looking for the minimap (best match {score:.2f}, needs '
+                                   f'{MM_MATCH_THRESHOLD:.2f}). Is the game on a map, not the login screen?')
                     print('\n[!] Could not find the minimap (best corner match '
                           f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
                           '(not the login screen), and make sure nothing covers the top-left of '

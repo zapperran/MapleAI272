@@ -28,6 +28,7 @@ class GUI:
         self.root.geometry(f'{width}x{height}')
         self._compact = False                  # which layout is showing; it follows the window size
         self._compact_request = False
+        self._notices = []                     # (title, text) pairs waiting to be shown
         self._sync_job = None
         self._full_size = (width, height)      # the size to come back to when the Compact button is pressed again
         self._full_min = (width, height)       # at least this big (or maximized): the full layout, otherwise compact
@@ -77,11 +78,23 @@ class GUI:
         picked up by the window a moment later."""
         self._compact_request = True
 
+    def show_notice(self, title, text):
+        """Called from other threads: shows a message box on the window's own thread."""
+        self._notices.append((title, text))
+
     def _poll_requests(self):
         if self._compact_request:
             self._compact_request = False
             self.set_compact(not self._compact)
-        self.root.after(60, self._poll_requests)
+        self.root.after(60, self._poll_requests)         # scheduled first: the message box below waits for you
+        while self._notices:
+            title, text = self._notices.pop(0)
+            try:
+                from tkinter import messagebox
+                self.root.deiconify()
+                messagebox.showwarning(title, text, parent=self.root)
+            except Exception as e:
+                print(f'[!] Could not show the message: {e}')
 
     def _compact_min(self):
         """The smallest the window can be made: the button strip has to fit."""

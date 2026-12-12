@@ -1,6 +1,6 @@
 """A module for detecting and notifying the user of dangerous in-game events."""
 
-from src.common import config, utils
+from src.common import config, utils, sounds
 import time
 import os
 import cv2
@@ -19,12 +19,38 @@ RUNE_RANGES = (
 rune_filtered = utils.filter_color(cv2.imread('assets/rune_template.png'), RUNE_RANGES)
 RUNE_TEMPLATE = cv2.cvtColor(rune_filtered, cv2.COLOR_BGR2GRAY)
 
-# Other players' symbols on the minimap
-OTHER_RANGES = (
-    ((0, 245, 215), (10, 255, 255)),
-)
-other_filtered = utils.filter_color(cv2.imread('assets/other_template.png'), OTHER_RANGES)
-OTHER_TEMPLATE = cv2.cvtColor(other_filtered, cv2.COLOR_BGR2GRAY)
+# Other players' dots on the minimap, by color: red is a stranger, orange is a party member and pale blue is
+# a guild member. Yellow is you, green is an NPC and the pink diamond is a marker, so none of those count.
+OTHER_COLORS = {
+    'red': (((0, 170, 190), (10, 255, 255)), ((170, 170, 190), (179, 255, 255))),
+    'orange': (((11, 170, 190), (21, 255, 255)),),
+    'blue': (((110, 70, 200), (130, 255, 255)),),
+}
+OTHER_SELF_RADIUS = 6                      # px around your own dot that never counts
+_other_red = cv2.cvtColor(utils.filter_color(cv2.imread('assets/other_template.png'), OTHER_COLORS['red'][:1]),
+                          cv2.COLOR_BGR2GRAY)
+OTHER_TEMPLATE = ((_other_red > 0) * 255).astype(np.uint8)    # the dot's shape, whatever its color
+
+
+def count_other_players(minimap, player_pos=None, colors=None):
+    """How many other players' dots are on the minimap, never counting yours. COLORS picks which dots count
+    (any of 'red', 'orange', 'blue'); all three when left out."""
+
+    hsv = cv2.cvtColor(minimap, cv2.COLOR_BGR2HSV)
+    mask = np.zeros(minimap.shape[:2], np.uint8)
+    for name in (colors or OTHER_COLORS):
+        for low, high in OTHER_COLORS[name]:
+            mask = cv2.bitwise_or(mask, cv2.inRange(hsv, low, high))
+    dots = []
+    for x, y in utils.multi_match_gray(mask, OTHER_TEMPLATE, threshold=0.5):
+        if player_pos is not None:
+            px, py = player_pos[0] * minimap.shape[1], player_pos[1] * minimap.shape[0]
+            if abs(x - px) <= OTHER_SELF_RADIUS and abs(y - py) <= OTHER_SELF_RADIUS:
+                continue
+        if all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in dots):     # one dot gives several hits
+            dots.append((x, y))
+    return len(dots)
+
 
 # The Elite Boss's warning sign
 ELITE_TEMPLATE = cv2.imread('assets/elite_template.jpg', 0)
@@ -197,12 +223,12 @@ class Notifier:
                         print("No command book loaded for Origin/Ascent.")
 
                 # Check for other players entering the map
-                filtered = utils.filter_color(minimap, OTHER_RANGES)
-                others = len(utils.multi_match(filtered, OTHER_TEMPLATE, threshold=0.5))
+                others = count_other_players(minimap, config.player_pos)
                 config.stage_fright = others > 0
                 if others != prev_others:
                     if others > prev_others:
-                        self._ping('ding')
+                        if not sounds.play('other_player'):        # assets/alerts/other_player.wav
+                            self._ping('ding')
                     prev_others = others
 
                 # (The rune check runs in its own fast loop, _rune_loop.)

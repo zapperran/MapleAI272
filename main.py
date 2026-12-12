@@ -22,25 +22,66 @@ def _show_fatal(text):
         pass
 
 
+def _wait_for_minimap(capture, grace=1.5):
+    """Waits until the minimap has been found. If that takes more than a moment, a small window says what is
+    missing. It is only for start-up: changing maps later never shows it."""
+    start = time.time()
+    while not capture.ready and time.time() - start < grace:
+        time.sleep(0.05)
+    if capture.ready:
+        return
+    import os
+    import tkinter as tk
+    bg, fg, accent = '#050203', '#F2E6E8', '#C8102E'
+    root = tk.Tk()
+    root.title('MapleAI')
+    root.configure(bg=bg)
+    root.attributes('-topmost', True)
+    root.resizable(False, False)
+    w, h = 470, 250
+    root.geometry(f'{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 3}')
+
+    def quit_now():
+        os._exit(0)
+
+    root.protocol('WM_DELETE_WINDOW', quit_now)
+    tk.Label(root, text='Waiting for the minimap', bg=bg, fg=accent, font=('Segoe UI', 15, 'bold')).pack(pady=(18, 6))
+    tk.Label(root, bg=bg, fg=fg, font=('Segoe UI', 10), justify='center', wraplength=420,
+             text='Open the game and log into a map. MapleAI starts as soon as it sees the minimap.\n'
+                  'Keep the minimap visible, and keep other windows off the top-left of the game.'
+             ).pack(padx=20)
+    status = tk.Label(root, bg=bg, fg='#9C8A8E', font=('Segoe UI', 9), justify='center', wraplength=420)
+    status.pack(pady=(12, 0), padx=20)
+    tk.Button(root, text='Quit MapleAI', command=quit_now, bg=accent, fg='white', activebackground='#E0405F',
+              activeforeground='white', relief='flat', font=('Segoe UI', 10, 'bold'), padx=18, pady=4
+              ).pack(side='bottom', pady=16)
+    while not capture.ready:
+        status.config(text=getattr(capture, 'status', ''))
+        root.update()
+        time.sleep(0.1)
+    root.destroy()
+
+
 def main():
     from src.modules.bot import Bot
     from src.modules.capture import Capture
     from src.modules.notifier import Notifier
     from src.modules.listener import Listener
+    from src.modules.safety import Safety
     from src.modules.gui import GUI
 
     bot = Bot()
     capture = Capture()
     notifier = Notifier()
     listener = Listener()
+    safety = Safety()
 
     bot.start()
     while not bot.ready:
         time.sleep(0.01)
 
     capture.start()
-    while not capture.ready:
-        time.sleep(0.01)
+    _wait_for_minimap(capture)
 
     notifier.start()
     while not notifier.ready:
@@ -48,6 +89,10 @@ def main():
 
     listener.start()
     while not listener.ready:
+        time.sleep(0.01)
+
+    safety.start()
+    while not safety.ready:
         time.sleep(0.01)
 
     print('\n[~] Successfully initialized MapleAI')

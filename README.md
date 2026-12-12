@@ -23,6 +23,10 @@ character on the minimap, and plays by pressing keys, following a route of point
   remove skills, change their keys, cooldowns and roles, or clear a key you don't use.
 - **Remembers things.** Your points are saved per map, along with your last command book, your skill
   list and your key bindings. They are all there again the next time you start.
+- **Watches for other players.** While it runs, MapleAI looks for other players' dots on the minimap: red for
+  strangers, orange for party members and pale blue for guild members (yellow is you, green is an NPC). Each kind
+  has its own reaction in Settings > Safety: ignore, warn, pause until they leave, stop, or close the game. All
+  three close the game by default, so turn it off or change a reaction if that isn't what you want.
 - **Plays sounds.** One sound when it starts, another when it stops and another when a rune appears.
 
 ## The window
@@ -31,7 +35,7 @@ character on the minimap, and plays by pressing keys, following a route of point
   runes solved, the attack speed presets, a *Chain skills while moving* tick box and an activity log.
 - **Edit:** the routine (points and their commands), an editor for the selected point, a larger minimap, the
   current position and a list of recorded positions. Recording a position can add it to the routine for you.
-- **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), your in-game key bindings,
+- **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), the Safety reactions, your in-game key bindings,
   item buffs, pets and the skills table.
 - **File:** load a command book or a routine. **Update:** keep this folder in sync with your GitHub repo.
 - **Compact mode:** the round button between the menus and the tabs (or its hotkey, F6 by default) shrinks the
@@ -49,6 +53,8 @@ character on the minimap, and plays by pressing keys, following a route of point
    Or run `python main.py` yourself from this folder in an administrator terminal.
 3. In MapleStory, make sure the minimap is showing in the top-left of the game and nothing covers it (this includes
    the MapleAI window). It also helps to hide damage numbers, so nothing covers the rune arrows.
+   If the game isn't open yet, a small window says MapleAI is waiting for the minimap. Open the game and log into
+   a map, and the main window appears by itself. This only happens at start-up, never when you change maps.
 4. Pick your class under **Command Book** in the View tab. Then open **Settings > Skills** and give each skill you
    use the same key it has in the game. Skills with no key are never pressed. Set **Interact** to your NPC/Gather
    key. MapleAI can't press Alt, so use a normal key for it.
