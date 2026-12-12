@@ -36,19 +36,20 @@ class Controls(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Controls', **kwargs)
         self.add_info('The keys MapleAI itself listens for, and Interact: the game key for NPC / Gather, which '
-                      'MapleAI presses to activate a rune. It needs all of these, so they can not be '
-                      'left empty.')
-        rows = (('Start / stop', config.listener, 'Start/stop'),
-                ('Reload routine', config.listener, 'Reload routine'),
-                ('Record position', config.listener, 'Record position'),
-                ('Interact (NPC / Gather)', config.bot, 'Interact'))
+                      'MapleAI presses to activate a rune. All of these need a key except Compact mode, '
+                      'which switches the small window on and off and works while the game is in front.\n\n'
+                      'Leave Compact mode empty to turn its key off.')
+        rows = (('Start / stop', config.listener, 'Start/stop', False),
+                ('Record position', config.listener, 'Record position', False),
+                ('Interact (NPC / Gather)', config.bot, 'Interact', False),
+                ('Compact mode', config.listener, 'Compact mode', True))
         grid = Frame(self)
         grid.pack(fill='both', expand=True)
         grid.columnconfigure((0, 1), weight=1, uniform='c')
         grid.rowconfigure((0, 1), weight=1)
-        for i, (text, target, name) in enumerate(rows):
+        for i, (text, target, name, clearable) in enumerate(rows):
             cell = Frame(grid)
             cell.grid(row=i // 2, column=i % 2, sticky='ew', padx=6, pady=4)
             cell.columnconfigure(0, weight=1)
             label(cell, text).grid(row=0, column=0, sticky='w')
-            binding_box(cell, target, name).grid(row=0, column=1, sticky='e')
+            binding_box(cell, target, name, clearable=clearable).grid(row=0, column=1, sticky='e')

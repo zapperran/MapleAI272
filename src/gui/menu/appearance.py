@@ -2,7 +2,7 @@
 
 import tkinter as tk
 from tkinter.messagebox import showinfo
-from src.common import prefs
+from src.common import prefs, config
 from src.gui import theme
 from src.gui.interfaces import MenuBarItem
 
@@ -20,4 +20,8 @@ class Appearance(MenuBarItem):
         if name not in theme.THEMES:
             return
         prefs.set('theme', name)
-        showinfo('Theme', f'{name} is saved.\n\nClose and reopen MapleAI to see it.')
+        try:
+            theme.retheme(config.gui.root, name)          # recolors the open window; nothing is rebuilt
+        except Exception as e:
+            print(f'[!] Could not switch the theme while open: {e}')
+            showinfo('Theme', f'{name} is saved.\n\nClose and reopen MapleAI to see it.')

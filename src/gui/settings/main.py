@@ -39,26 +39,14 @@ class Settings(Tab):
         self.update_class_bindings()
 
     def set_compact(self, on):
-        """Compact: only the macro controls and the frequent skill (the skill table, item buffs and pets
-        are hidden)."""
+        """Compact: the skill table is hidden; the controls, item buffs, pets and the frequent skill stay,
+        using the whole width."""
         if on:
             self.skills.grid_remove()
-            self.item_buffs.grid_remove()
-            self.pets.grid_remove()
             self.right.grid_configure(column=0, columnspan=2, padx=12)
-            self.right.rowconfigure(0, weight=0)
-            self.right.rowconfigure(1, weight=0)
-            self.right.rowconfigure(2, weight=0)
-            self.frequent.grid_configure(row=1, column=0, columnspan=2, padx=0)
         else:
             self.skills.grid()
             self.right.grid_configure(column=1, columnspan=1, padx=(6, 12))
-            self.item_buffs.grid()
-            self.pets.grid()
-            self.frequent.grid_configure(row=2, column=1, columnspan=1, padx=(5, 0))
-            self.right.rowconfigure(0, weight=2)
-            self.right.rowconfigure(1, weight=3)
-            self.right.rowconfigure(2, weight=3)
 
     def update_class_bindings(self):
         """Called when a command book is loaded: shows that book's skills."""

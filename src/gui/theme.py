@@ -29,6 +29,11 @@ BTN_LABEL = '#FFFFFF'     # text on the headings
 TITLE_SHADOW = '#000000'
 LOG_WARN = LOG_GOOD = LOG_INFO = LOG_DIM = '#FFFFFF'
 HIGHLIGHT = '#E0584C'     # what hover highlights lean toward
+GLINT = '#E2544A'         # the color the glass reflections lean toward
+GLOW = '#8C0816'          # the soft glow under bright buttons
+FRAME = '#000000'         # the border Windows draws around the window
+RAINBOW_RIM = False       # themes with a 'neon' list give every panel its own color (rim and title bubble)
+NEON = []                 # those colors
 TITLE_REDS = [('#000000',) * 3 for _ in range(5)]      # title bubbles: (top, bottom, rim) per panel
 FONT = 'Trebuchet MS'     # the one font for all text (Tk falls back to a default if it is missing)
 MONO = FONT               # the activity log uses it too
@@ -147,7 +152,7 @@ def crystal_array(w, h, r, top, bottom, rim, sheen=1.0, smoked=False, header=Non
         sh = sh * 0.55
     if header is not None:
         sh = sh * 0                               # panels are plain: no reflection stripes
-    glint_c = np.array((226, 84, 74), np.float32)               # a red-orange glint, so the reds stay deep
+    glint_c = np.array(_rgb(GLINT), np.float32)                 # leans toward the theme's own color
     body = body + (glint_c - body) * np.clip(sh, 0, 1)[..., None]
     rim_c = np.array(_rgb(lighten(rim, 0.2)), np.float32)
     rim_l = np.array(_rgb(lighten(rim, 0.8)), np.float32)
@@ -189,9 +194,9 @@ def crystal_image(w, h, top, bottom, rim, radius=None, sheen=1.0, smoked=False, 
 _PANEL_CACHE_MAX = 40
 
 
-def panel_image(w, h, radius=20, header=46):
+def panel_image(w, h, radius=20, header=46, tint=None):
     """The smoked-glass panel (flat body, darker header strip, rim). About 5x cheaper than crystal_array."""
-    key = ('p', w, h, radius, header)
+    key = ('p', w, h, radius, header, tint, CARD if tint else None)
     if key in _images:
         return _images[key]
     if len([k for k in _images if k[0] == 'p']) >= _PANEL_CACHE_MAX:      # keep the cache bounded
@@ -199,30 +204,28 @@ def panel_image(w, h, radius=20, header=46):
             del _images[k]
     W, H = w * S, h * S
     body = Image.new('RGBA', (W, H), _rgb(CARD) + (255,))
-    top, bot = np.array(_rgb(mix(CARD, RUBY, 0.06)), np.float32), np.array(_rgb(CARD), np.float32)
+    top, bot = np.array(_rgb(mix(CARD, tint or RUBY, 0.14 if tint else 0.06)), np.float32), np.array(_rgb(CARD), np.float32)
     n = min(header * S, H)
     f = np.linspace(1, 0, n, dtype=np.float32)[:, None, None]
-    strip = np.broadcast_to((bot * (1 - f) + top * f).astype(np.uint8), (n, W, 3))
-    body.paste(Image.fromarray(np.ascontiguousarray(strip), 'RGB'), (0, 0))
+    column = np.ascontiguousarray((bot * (1 - f) + top * f).astype(np.uint8))        # one pixel wide ...
+    body.paste(Image.fromarray(column, 'RGB').resize((W, n), Image.NEAREST), (0, 0))  # ... stretched across
     mask = Image.new('L', (W, H), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, W - 1, H - 1), radius=radius * S, fill=255)
     ring = Image.new('L', (W, H), 0)
     ImageDraw.Draw(ring).rounded_rectangle((0, 0, W - 1, H - 1), radius=radius * S, outline=255,
                                            width=max(2, int(1.2 * S)))
-    rim = Image.new('RGBA', (W, H), _rgb(lighten(RIM, 0.2)) + (255,))
-    body.paste(rim, (0, 0), ring)
-    # a soft glint along the middle of the top and bottom edges, like the glass buttons
-    gl = Image.new('RGBA', (W, H), _rgb(lighten(RIM, 0.8)) + (255,))
-    gm = np.zeros((H, W), np.float32)
-    yy = np.arange(min(8 * S, H), dtype=np.float32)
-    prof = np.exp(-(yy / (1.8 * S)) ** 2)[:, None] * _ramp(W)[None, :]
-    gm[:len(yy)] += prof
-    gm[H - len(yy):] += prof[::-1] * 0.85
-    glint = Image.fromarray((np.clip(gm, 0, 1) * 255).astype(np.uint8), 'L')
+    body.paste(_rgb(tint if tint else lighten(RIM, 0.2)) + (255,), (0, 0, W, H), ring)
+    # a soft glint along the middle of the top and bottom edges, like the glass buttons. Only the two thin
+    # bands that hold it are worked out (the rest of the panel is flat).
+    band = min(8 * S, H)
+    prof = np.exp(-(np.arange(band, dtype=np.float32) / (1.8 * S)) ** 2)[:, None] * _ramp(W)[None, :]
     from PIL import ImageChops
-    body.paste(gl, (0, 0), ImageChops.multiply(glint, ring))
+    glint_color = _rgb(lighten(tint or RIM, 0.7 if tint else 0.8)) + (255,)
+    for strength, y0 in ((prof, 0), (prof[::-1] * 0.85, H - band)):
+        glint = Image.fromarray((np.clip(strength, 0, 1) * 255).astype(np.uint8), 'L')
+        body.paste(glint_color, (0, y0, W, y0 + band), ImageChops.multiply(glint, ring.crop((0, y0, W, y0 + band))))
     body.putalpha(mask)
-    photo = ImageTk.PhotoImage(body.resize((w, h), Image.LANCZOS))
+    photo = ImageTk.PhotoImage(body.reduce(S))          # an exact S-fold shrink: a box filter is the right one
     _images[key] = photo
     return photo
 
@@ -297,6 +300,112 @@ def bold_font(size=10):
     return _fonts[size]
 
 
+_icon_cache = {}
+
+
+def speed_icon(kind, color, px):
+    """A small silhouette (turtle, dog or rabbit, all facing right) for the attack speed buttons."""
+    key = (kind, color, px)
+    img = _icon_cache.get(key)
+    if img is not None:
+        return img
+    N = 256                                   # drawn on a 64-unit grid at 4x, then scaled down smoothly
+    k = N / 64
+    im = Image.new('RGBA', (N, N), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = _rgb(color) + (255,)
+    clear = (0, 0, 0, 0)
+
+    def E(x0, y0, x1, y1, fill=c):
+        d.ellipse([x0 * k, y0 * k, x1 * k, y1 * k], fill=fill)
+
+    def R(x0, y0, x1, y1, r=2, fill=c):
+        d.rounded_rectangle([x0 * k, y0 * k, x1 * k, y1 * k], radius=r * k, fill=fill)
+
+    def P(*pts, fill=c):
+        d.polygon([(x * k, y * k) for x, y in pts], fill=fill)
+
+    if kind == 'turtle':                      # slow: a domed shell on short legs
+        d.pieslice([6 * k, 14 * k, 50 * k, 62 * k], 180, 360, fill=c)
+        R(6, 37, 50, 43, 2)
+        E(44, 28, 62, 44)                     # head
+        R(41, 34, 50, 42, 2)                  # neck
+        R(14, 42, 23, 54, 3)
+        R(33, 42, 42, 54, 3)
+        P((7, 40), (0, 43), (7, 46))          # tail
+        E(53, 32, 57, 36, clear)              # eye
+        d.arc([14 * k, 22 * k, 42 * k, 52 * k], 205, 335, fill=clear, width=int(2.4 * k))
+    elif kind == 'dog':                       # medium: a trotting dog
+        R(10, 24, 42, 40, 7)                  # body
+        R(36, 16, 52, 32, 6)                  # head
+        R(48, 22, 62, 31, 4)                  # snout
+        P((38, 16), (44, 4), (49, 18))        # ear
+        R(12, 36, 18, 54, 3)
+        R(21, 36, 27, 54, 3)
+        R(28, 36, 34, 54, 3)
+        R(37, 36, 43, 54, 3)
+        d.line([(12 * k, 28 * k), (4 * k, 14 * k)], fill=c, width=int(5 * k))   # tail
+        E(46, 20, 50, 24, clear)              # eye
+        E(59, 22, 63, 26)                     # nose
+    else:                                     # rabbit, fast: long ears and a big hind leg
+        E(8, 24, 42, 52)                      # body
+        E(34, 22, 56, 42)                     # head
+        E(38, 2, 46, 28)                      # ears
+        E(46, 4, 54, 28)
+        E(8, 36, 30, 58)                      # hind leg
+        R(30, 44, 40, 58, 3)                  # front leg
+        E(2, 30, 12, 40)                      # tail
+        E(47, 28, 51, 32, clear)              # eye
+        E(53, 31, 58, 36)                     # nose
+    img = ImageTk.PhotoImage(im.resize((px, px), Image.LANCZOS))
+    _icon_cache[key] = img
+    return img
+
+
+def attach_tip(widget, text):
+    """A small hover tooltip in the theme's style (shows after a short pause)."""
+    state = {'job': None, 'win': None}
+
+    def hide(_=None):
+        if state['job'] is not None:
+            widget.after_cancel(state['job'])
+            state['job'] = None
+        if state['win'] is not None:
+            try:
+                state['win'].destroy()
+            except tk.TclError:
+                pass
+            state['win'] = None
+
+    def show():
+        state['job'] = None
+        if state['win'] is not None:
+            return
+        win = tk.Toplevel(widget)
+        win.withdraw()
+        win.overrideredirect(True)
+        try:
+            win.attributes('-topmost', True)
+        except tk.TclError:
+            pass
+        edge = tk.Frame(win, bg=RUBY_LIGHT)
+        edge.pack()
+        body = tk.Frame(edge, bg=TIP_BODY)
+        body.pack(padx=1, pady=1)
+        tk.Label(body, text=text() if callable(text) else text, bg=TIP_BODY, fg=TEXT, font=bold_font(9),
+                 padx=10, pady=6).pack()
+        win.update_idletasks()
+        x = widget.winfo_rootx() + widget.winfo_width() // 2 - win.winfo_reqwidth() // 2
+        y = widget.winfo_rooty() + widget.winfo_height() + 6
+        win.geometry(f'+{max(0, x)}+{y}')
+        win.deiconify()
+        state['win'] = win
+
+    widget.bind('<Enter>', lambda e: state.__setitem__('job', widget.after(450, show)), add='+')
+    widget.bind('<Leave>', hide, add='+')
+    widget.bind('<ButtonPress-1>', hide, add='+')
+
+
 # ---- widgets -------------------------------------------------------------------------------------
 class CrystalButton(tk.Canvas):
     """A ruby-glass button. Only used for things that do something.
@@ -306,7 +415,9 @@ class CrystalButton(tk.Canvas):
     KINDS = {}                # filled in by apply_palette() from the active theme
 
     def __init__(self, parent, text='', command=None, kind='primary', width=None, height=34,
-                 size=10, **kwargs):
+                 size=10, icon=None, tip='', **kwargs):
+        self._icon = icon                     # draws a small picture (see speed_icon) instead of text
+        self._icon_ref = None
         self._font = bold_font(size)
         self._text = text
         self._kind = kind
@@ -323,6 +434,8 @@ class CrystalButton(tk.Canvas):
         self.bind('<Leave>', lambda e: self._set_hover(False))
         self.bind('<ButtonPress-1>', self._press)
         self.bind('<ButtonRelease-1>', self._release)
+        if tip:
+            attach_tip(self, tip)
         self._draw()
 
     def _colors(self):
@@ -338,11 +451,16 @@ class CrystalButton(tk.Canvas):
     def _draw(self):
         top, bottom, rim, fg, smoked = self._colors()
         self.delete('all')
-        glow = None if smoked or self._state == 'disabled' else (140, 8, 22, 110)
+        glow = None if smoked or self._state == 'disabled' else _rgb(GLOW) + (110,)
         img = crystal_image(self._bw, self._bh + 3, top, bottom, rim, radius=self._bh / 2,
                             sheen=0.5 if smoked else 1.0, smoked=smoked, shadow=not self._down, glow=glow)
         self.create_image(0, 0, image=img, anchor='nw')
         y = self._bh / 2 + (1 if self._down else 0)
+        if self._icon:
+            px = max(10, int(self._bh * 0.8))
+            self._icon_ref = speed_icon(self._icon, fg, px)
+            self.create_image(self._bw / 2, y + 1, image=self._icon_ref)
+            return
         self.create_text(self._bw / 2, y + 1, text=self._text, font=self._font, fill=darken(bottom, 0.5))
         self.create_text(self._bw / 2, y, text=self._text, font=self._font, fill=fg)
 
@@ -388,28 +506,166 @@ class CrystalButton(tk.Canvas):
         if self._state != 'disabled' and self._command:
             self._command()
 
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self._draw()
+
 
 BubbleButton = CrystalButton          # (old name)
+
+
+class IconToggle(tk.Canvas):
+    """A small round glass button with a drawn icon, for an on / off setting. Deep when on.
+
+    ICON is 'compact': arrows pointing in (click to shrink); while on it shows arrows pointing out (click to
+    grow back). TIP is the text shown when the mouse rests on it."""
+
+    def __init__(self, parent, icon='compact', command=None, size=24, tip='', **kwargs):
+        self._size = size
+        self._icon, self._command, self._tip_text = icon, command, tip
+        self._on = False
+        self._hover = False
+        self._down = False
+        self._tip = None
+        self._after = None
+        super().__init__(parent, width=size, height=size + 3, bg=bg_of(parent), bd=0, highlightthickness=0,
+                         cursor='hand2', takefocus=False, **kwargs)
+        self.bind('<Enter>', self._enter)
+        self.bind('<Leave>', self._leave)
+        self.bind('<ButtonPress-1>', lambda e: self._set_down(True))
+        self.bind('<ButtonRelease-1>', self._release)
+        self._draw()
+
+    def set_on(self, on):
+        self._on = bool(on)
+        self._draw()
+
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self._draw()
+
+    def _draw(self):
+        top, bottom, rim, fg, smoked = CrystalButton.KINDS['dark' if self._on else 'soft']
+        if self._hover:
+            top, bottom, rim = lighten(top, 0.14), lighten(bottom, 0.10), lighten(rim, 0.15)
+        s = self._size
+        self.delete('all')
+        self.create_image(0, 0, image=crystal_image(s, s + 3, top, bottom, rim, radius=s / 2,
+                                                    sheen=0.5 if smoked else 1.0, smoked=smoked,
+                                                    shadow=not self._down), anchor='nw')
+        c = s / 2 + (1 if self._down else 0)
+        cx, cy = s / 2, c
+        out = self._on                           # on: the arrows point outward (grow back)
+        for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            near = (cx + sx * 2.6, cy + sy * 2.6)
+            far = (cx + sx * 7.2, cy + sy * 7.2)
+            tip, tail = (far, near) if out else (near, far)
+            self.create_line(*tail, *tip, fill=fg, width=1.6, capstyle='round')
+            self.create_line(tip[0], tip[1], tip[0] - sx * (3.4 if out else -3.4), tip[1], fill=fg, width=1.6,
+                             capstyle='round')
+            self.create_line(tip[0], tip[1], tip[0], tip[1] - sy * (3.4 if out else -3.4), fill=fg, width=1.6,
+                             capstyle='round')
+
+    def _set_down(self, value):
+        self._down = value
+        self._draw()
+
+    def _release(self, e):
+        was = self._down
+        self._set_down(False)
+        s = self._size
+        if was and 0 <= e.x <= s and 0 <= e.y <= s and self._command:
+            self._command()
+
+    def _enter(self, _):
+        self._hover = True
+        self._draw()
+        self._after = self.after(450, self._show)
+
+    def _leave(self, _):
+        self._hover = False
+        self._down = False
+        self._draw()
+        if self._after is not None:
+            self.after_cancel(self._after)
+            self._after = None
+        self._hide()
+
+    def _show(self):
+        self._after = None
+        if self._tip is not None or not self._tip_text:
+            return
+        tip = tk.Toplevel(self)
+        tip.withdraw()
+        tip.overrideredirect(True)
+        try:
+            tip.attributes('-topmost', True)
+        except tk.TclError:
+            pass
+        edge = tk.Frame(tip, bg=RUBY_LIGHT)
+        edge.pack()
+        body = tk.Frame(edge, bg=TIP_BODY)
+        body.pack(padx=1, pady=1)
+        text = self._tip_text if not self._on else 'Back to full size'
+        tk.Label(body, text=text, bg=TIP_BODY, fg=TEXT, font=bold_font(9), padx=10, pady=6).pack()
+        tip.update_idletasks()
+        x = self.winfo_rootx()
+        y = self.winfo_rooty() + self.winfo_height() + 6
+        tip.geometry(f'+{x}+{y}')
+        tip.deiconify()
+        self._tip = tip
+
+    def _hide(self):
+        if self._tip is not None:
+            self._tip.destroy()
+            self._tip = None
+
+    def destroy(self):
+        self._hide()
+        super().destroy()
 
 
 class PillLabel(tk.Canvas):
     """The glass title bubble of a panel. A label, not a button."""
 
-    def __init__(self, parent, text, index=None, **kwargs):
+    def __init__(self, parent, text, index=None, tint=None, **kwargs):
         if index is None:
             index = TITLE_BY_NAME.get(text, 0)
-        top, bottom, rim = TITLE_REDS[index % len(TITLE_REDS)]
-        label = heading_image(text, 16, BTN_LABEL, shadow=darken(bottom, 0.5))       # Bubblegum Sans
+        self._text, self._index = text, index
+        self._tint = tint                                     # a function giving this panel's own color, or None
+        top, bottom, rim, fg = self._colors()
+        label = heading_image(text, 16, fg, shadow=darken(bottom, 0.5))       # Bubblegum Sans
         font = bold_font(10)
         w, h = (label.width() if label else font.measure(text)) + 54, 28
         super().__init__(parent, width=w, height=h + 3, bg=bg_of(parent), bd=0, highlightthickness=0, **kwargs)
+        self._draw()
+
+    def _colors(self):
+        color = self._tint() if self._tint else None
+        if color:
+            top, bottom = lighten(color, 0.04), darken(color, 0.52)
+            return top, bottom, lighten(color, 0.4), _readable_on(top, bottom)
+        top, bottom, rim = TITLE_REDS[self._index % len(TITLE_REDS)]
+        return top, bottom, rim, BTN_LABEL
+
+    def _draw(self):
+        text = self._text
+        top, bottom, rim, fg = self._colors()
+        label = heading_image(text, 16, fg, shadow=darken(bottom, 0.5))
+        font = bold_font(10)
+        w, h = (label.width() if label else font.measure(text)) + 54, 28
+        self.delete('all')
         self._label = label                                   # keep a reference so Tk does not drop it
         self.create_image(0, 0, image=crystal_image(w, h + 3, top, bottom, rim, radius=h / 2), anchor='nw')
         if label:
             self.create_image(w / 2, h / 2 + 1, image=label)
         else:
             self.create_text(w / 2, h / 2 + 1, text=text, font=font, fill=darken(bottom, 0.5))
-            self.create_text(w / 2, h / 2, text=text, font=font, fill=BTN_LABEL)
+            self.create_text(w / 2, h / 2, text=text, font=font, fill=fg)
+
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self._draw()
 
 
 class StatusChip(tk.Canvas):
@@ -423,7 +679,12 @@ class StatusChip(tk.Canvas):
         super().__init__(parent, width=width, height=33, bg=bg_of(parent), bd=0, highlightthickness=0, **kwargs)
         self.set(text, kind)
 
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self.set(*self._last)
+
     def set(self, text, kind):
+        self._last = (text, kind)
         top, bottom, rim, fg, dot = self.KINDS[kind]
         self.delete('all')
         self.create_image(0, 0, image=crystal_image(self._bw, self._bh + 3, top, bottom, rim, sheen=0.7,
@@ -455,6 +716,13 @@ class Slot(tk.Canvas):
             self.bind('<ButtonRelease-1>', self._click)
         variable.trace_add('write', lambda *a: self._refresh())
         self._refresh()
+
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self.itemconfigure(self._img, image=rounded_image(self._bw, self._bh, INSET, BORDER))
+        self.itemconfigure(self._text, fill=TEXT)
+        if self._command is not None:
+            self.itemconfigure(self._arrow, fill=MUTED)
 
     def _hover(self, on):
         self.itemconfigure(self._img, image=rounded_image(self._bw, self._bh, FIELD if on else INSET,
@@ -503,7 +771,7 @@ class PillTabs(tk.Canvas):
         widths = [max(66, font.measure(n) + 28) for n in names]
         extra_widths = [max(66, font.measure(label) + 28) for label, _ in self.extras]
         gap = 30 if self.extras else 0                 # File / Update sit at the far left, the pages further right
-        toggle_w = max(66, font.measure(self.toggle[0]) + 28) if self.toggle else 0
+        toggle_w = 24 if self.toggle else 0                  # a round icon button
         if self.toggle:
             gap = 14                                   # a modest space on each side of the toggle
         total = (6 + sum(w + 5 for w in extra_widths) + gap + sum(w + 5 for w in widths)
@@ -520,9 +788,8 @@ class PillTabs(tk.Canvas):
             self.extra_buttons.append(b)
         x += gap
         if self.toggle:
-            b = CrystalButton(self, self.toggle[0], kind='dark' if self.toggle_on else 'soft',
-                              width=toggle_w, height=24, size=9)
-            b.configure(command=self.toggle[1])
+            b = IconToggle(self, 'compact', command=self.toggle[1], size=24, tip=self.toggle[0] + ' mode')
+            b.set_on(self.toggle_on)
             self.create_window(x, 4, window=b, anchor='nw')
             self.toggle_button = b
             x += toggle_w + 5 + gap
@@ -534,11 +801,15 @@ class PillTabs(tk.Canvas):
             self.buttons.append(b)
         self.refresh()
 
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self.build()
+
     def set_toggle(self, on):
         """Lights the toggle button up (deep ruby) while it is on."""
         self.toggle_on = bool(on)
         if self.toggle_button is not None:
-            self.toggle_button.configure(kind='dark' if on else 'soft')
+            self.toggle_button.set_on(on)
 
     def refresh(self):
         try:
@@ -553,8 +824,11 @@ class Card(ttk.Frame):
     """A smoked-glass panel with a ruby title bubble. Children are laid out inside it as usual."""
 
     _count = 0
+    _uid_count = 0
 
     def __init__(self, parent, name, **kwargs):
+        self._uid = Card._uid_count
+        Card._uid_count += 1
         kwargs.setdefault('style', 'Card.TFrame')
         kwargs.setdefault('padding', (14, 46, 14, 16))
         self._pad = tuple(kwargs['padding'])
@@ -587,8 +861,12 @@ class Card(ttk.Frame):
     def set_title(self, name):
         if self._title is not None:
             self._title.destroy()
-        self._title = PillLabel(self, name, index=self._index)
+        self._title = PillLabel(self, name, index=self._index, tint=self._neon)
         self._place_title()
+
+    def _neon(self):
+        """This panel's own color in themes that have a neon list (every panel a different one)."""
+        return NEON[self._uid % len(NEON)] if RAINBOW_RIM and NEON else None
 
     def _place_title(self):
         w = self._size[0] or 40
@@ -613,8 +891,19 @@ class Card(ttk.Frame):
 
     def _draw(self):
         self._pending = None
-        self._img = panel_image(self._size[0], self._size[1])
+        self._img = panel_image(self._size[0], self._size[1], tint=self._neon())
         self._bg.itemconfigure(self._item, image=self._img)
+
+    def retheme(self):
+        self._bg.configure(bg=bg_of(self.master))
+        if self._size != (0, 0):
+            self._draw()
+
+    def flush(self):
+        """Draws a size change that is still waiting for its short delay, right now."""
+        if self._pending is not None:
+            self.after_cancel(self._pending)
+            self._draw()
 
     def configure(self, cnf=None, **kwargs):
         cnf = dict(cnf or {}, **kwargs)
@@ -636,9 +925,14 @@ class InfoTip(tk.Canvas):
         self._tip = None
         self._after = None
         self._circle = self.create_oval(2, 2, size - 2, size - 2, fill=TIP_BG, outline=RUBY_LIGHT, width=1.4)
-        self.create_text(size / 2, size / 2 + 0.5, text='i', fill=TIP_FG, font=bold_font(9))
+        self._glyph = self.create_text(size / 2, size / 2 + 0.5, text='i', fill=TIP_FG, font=bold_font(9))
         self.bind('<Enter>', self._enter)
         self.bind('<Leave>', self._leave)
+
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        self.itemconfigure(self._circle, fill=TIP_BG, outline=RUBY_LIGHT)
+        self.itemconfigure(self._glyph, fill=TIP_FG)
 
     def _enter(self, _):
         self.itemconfigure(self._circle, fill=TIP_HOVER)
@@ -700,6 +994,11 @@ class Well(tk.Canvas):
         self._win = self.create_window(pad, pad, window=self.body, anchor='nw')
         self.bind('<Configure>', self._resize)
 
+    def retheme(self):
+        tk.Canvas.configure(self, bg=bg_of(self.master))
+        w, h = max(self.winfo_width(), 30), max(self.winfo_height(), 30)
+        self.itemconfigure(self._img, image=rounded_image(w, h, INSET, BORDER, radius=self._radius))
+
     def _resize(self, e):
         w, h = max(e.width, 30), max(e.height, 30)
         self.itemconfigure(self._img, image=rounded_image(w, h, INSET, BORDER, radius=self._radius))
@@ -732,8 +1031,11 @@ def _dark_title_bar(root):
         root.update_idletasks()
         hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
         dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
-        # dark mode, caption (black), border (deep red) and caption text; colors are 0x00BBGGRR
-        for attr, value in ((20, 1), (19, 1), (35, 0x000000), (34, 0x2B18D3), (36, 0xE4E6F2)):
+        # dark mode, caption, border and caption text, all in the theme's colors
+        def bgr(c):                                              # colors are 0x00BBGGRR
+            r, g, b = _rgb(c)
+            return (b << 16) | (g << 8) | r
+        for attr, value in ((20, 1), (19, 1), (35, bgr(BG)), (34, bgr(FRAME)), (36, bgr(TEXT))):
             dwm(hwnd, attr, ctypes.byref(ctypes.c_int(value)), 4)
     except Exception:
         pass
@@ -850,6 +1152,7 @@ THEMES = {
         surface='#240F12', surface_hi='#3A1218', scroll='#3A0D13', field='#1A080B', deep='#0B0405',
         menu_bg='#0E0507', tip_bg='#1D0A10', tip_hover='#3A0F1A', tip_fg='#FFB0BF', tip_body='#17080D',
         btn_label='#FFF1EE', title_shadow='#2A0509', highlight='#E0584C', on_accent='#FFFFFF',
+        glint='#E2544A', glow='#8C0816', frame='#000000',
         log_fg='#F3D4D0', log_warn='#FFC857', log_good='#7BE0A4', log_info='#F28B82', log_dim='#A68A88',
         kinds=dict(primary=('#B3162A', '#580811', '#B43B48', 'white', False),
                    dark=('#7C0F1B', '#2C0409', '#8A2230', 'white', False),
@@ -858,36 +1161,88 @@ THEMES = {
         titles=[('#B3182A', '#5E0A14', '#2A0509'), ('#A01323', '#500811', '#240408'),
                 ('#C21F30', '#6B0B17', '#300509'), ('#8F1020', '#430710', '#1D0306'),
                 ('#7A0D1A', '#380509', '#170205')]),
-    'Tokyo Night': dict(
-        bg='#0f1017', card='#1a1b26', inset='#12131c', border='#292e42', rim='#3d59a1',
-        accent='#3d59a1', accent_light='#7aa2f7', text='#c0caf5', muted='#8089b3'),
-    'Catppuccin': dict(
-        bg='#0b0b12', card='#181825', inset='#11111b', border='#313244', rim='#6c5aa8',
-        accent='#7b5fc4', accent_light='#cba6f7', text='#cdd6f4', muted='#9399b2'),
-    'Dracula': dict(
-        bg='#16171e', card='#282a36', inset='#1d1e27', border='#44475a', rim='#6272a4',
-        accent='#7e57c9', accent_light='#bd93f9', text='#f8f8f2', muted='#a6aed0'),
-    'Nord': dict(
-        bg='#1c2028', card='#2e3440', inset='#232831', border='#3b4252', rim='#5e81ac',
-        accent='#4c6f99', accent_light='#88c0d0', text='#eceff4', muted='#a9b4c6'),
+    'Neon Yellow': dict(
+        bg='#000000', card='#0b0b00', inset='#050500', border='#6b6b00', rim='#ffee00',
+        accent='#e6d800', accent_light='#ffff33', text='#ffff00', muted='#c2c200',
+        surface='#1a1a00', surface_hi='#333300', scroll='#707000', field='#171700', deep='#030300',
+        menu_bg='#060600', tip_bg='#1f1f00', tip_hover='#3d3d00', tip_fg='#ffff80', tip_body='#0e0e00',
+        btn_label='#020202', title_shadow='#3a3600', highlight='#ffff66', on_accent='#010101',
+        glint='#FFFFAA', glow='#8a8000', frame='#000000',
+        log_fg='#ffff66', log_warn='#ff9f1c', log_good='#00ff7f', log_info='#00e5ff', log_dim='#b0b000',
+        off_fg='#ffff4d',
+        kinds=dict(primary=('#fff44f', '#d4c400', '#ffffaa', '#000000', False),
+                   dark=('#8a8000', '#3a3500', '#fff200', '#ffff66', False),
+                   soft=('#1a1a00', '#050500', '#8a8a00', '#ffff33', True)),
+        titles=[('#fff44f', '#d4c400', '#7a7000'), ('#ffe600', '#c9b800', '#6e6600'),
+                ('#fffa66', '#dccf00', '#857a00'), ('#ffd400', '#c29f00', '#665300'),
+                ('#fff700', '#cfc200', '#757000')]),
+    'Neon Green': dict(
+        bg='#000000', card='#010d04', inset='#000803', border='#0f6b24', rim='#39ff14',
+        accent='#16c93c', accent_light='#39ff14', text='#39ff14', muted='#34b84c',
+        surface='#04200b', surface_hi='#0a3a16', scroll='#14702a', field='#031a08', deep='#000502',
+        menu_bg='#000a02', tip_bg='#05280e', tip_hover='#0b4a1c', tip_fg='#b6ffbf', tip_body='#02140a',
+        btn_label='#020202', title_shadow='#06340f', highlight='#7dff66', on_accent='#010101',
+        glint='#B6FFBF', glow='#0b7a1f', frame='#000000',
+        log_fg='#7dff66', log_warn='#ffd23f', log_good='#39ff14', log_info='#00f0ff', log_dim='#2e9d44',
+        off_fg='#5dff6e',
+        kinds=dict(primary=('#5dff6e', '#13b832', '#b6ffbf', '#000000', False),
+                   dark=('#0f7a23', '#04300c', '#39ff14', '#c9ffd0', False),
+                   soft=('#04200b', '#000803', '#0f6b24', '#39ff14', True)),
+        titles=[('#5dff6e', '#16b834', '#0a6b1c'), ('#39ff14', '#12b30b', '#086b10'),
+                ('#7dff66', '#2fc84a', '#10781f'), ('#2eea5a', '#0fa83c', '#07631f'),
+                ('#4dff88', '#16b85a', '#0a6b32')]),
+    'High Contrast': dict(
+        bg='#000000', card='#080808', inset='#030303', border='#bfbfbf', rim='#ffffff',
+        accent='#ffffff', accent_light='#ffffff', text='#ffffff', muted='#d4d4d4',
+        surface='#1c1c1c', surface_hi='#383838', scroll='#8a8a8a', field='#181818', deep='#010101',
+        menu_bg='#050505', tip_bg='#202020', tip_hover='#454545', tip_fg='#ffffff', tip_body='#0c0c0c',
+        btn_label='#020202', title_shadow='#555555', highlight='#ffffff', on_accent='#010101',
+        glint='#FFFFFF', glow='#6a6a6a', frame='#000000',
+        log_fg='#ffffff', log_warn='#ffd23f', log_good='#4dff88', log_info='#4dd2ff', log_dim='#c0c0c0',
+        off_fg='#ffffff',
+        kinds=dict(primary=('#ffffff', '#c4c4c4', '#ffffff', '#000000', False),
+                   dark=('#5a5a5a', '#1c1c1c', '#ffffff', '#ffffff', False),
+                   soft=('#181818', '#050505', '#9a9a9a', '#ffffff', True)),
+        titles=[('#ffffff', '#c4c4c4', '#7a7a7a'), ('#f2f2f2', '#b8b8b8', '#707070'),
+                ('#ffffff', '#cfcfcf', '#808080'), ('#ececec', '#b0b0b0', '#686868'),
+                ('#fafafa', '#bcbcbc', '#757575')]),
+    'Neon Blue Red': dict(
+        bg='#04050c', card='#0a0c1a', inset='#06070f', border='#26305a', rim='#1e90ff',
+        accent='#ff2447', accent_light='#4db8ff', text='#eaf4ff', muted='#9fb3d8',
+        glint='#ff7a90', glow='#0a46c8', neon=['#ff2447', '#1e90ff', '#ff2447', '#1e90ff'],
+        kinds=dict(primary=('#ff2e50', '#7d0720', '#ff8da0', 'white', False),
+                   dark=('#1a7cf0', '#06236b', '#8fd0ff', 'white', False),
+                   soft=('#10142b', '#070913', '#2f6fe0', '#eaf4ff', True))),
     'Gruvbox': dict(
-        bg='#141617', card='#282828', inset='#1d2021', border='#3c3836', rim='#7c6f64',
-        accent='#b4531a', accent_light='#fe8019', text='#ebdbb2', muted='#a89984'),
-    'Rose Pine': dict(
-        bg='#0f0d17', card='#191724', inset='#13111c', border='#26233a', rim='#6e6a86',
-        accent='#a8496a', accent_light='#ebbcba', text='#e0def4', muted='#a09cb8'),
+        bg='#1d1a17', card='#2e2a25', inset='#231f1b', border='#4a423a', rim='#d79921',
+        accent='#c25a14', accent_light='#fabd2f', text='#f2e5bc', muted='#b3a58a',
+        hues=['#c25a14', '#b88a12', '#7d8a1f', '#4f8a70', '#b3472f']),
     'Synthwave': dict(
-        bg='#120d1a', card='#241b2f', inset='#1a1324', border='#3a2c52', rim='#8a3fa8',
-        accent='#c42d92', accent_light='#ff7edb', text='#f6e7ff', muted='#bba6d8'),
+        bg='#180a2e', card='#2a1250', inset='#200e3c', border='#52288a', rim='#00e5ff',
+        accent='#e0218a', accent_light='#ff71ce', text='#fbe9ff', muted='#c4a6ea',
+        hues=['#e0218a', '#00a9c4', '#7a3cff', '#e0218a', '#00a9c4']),
     'Ocean': dict(
-        bg='#02060b', card='#08111a', inset='#040a10', border='#12283a', rim='#1f6a8c',
-        accent='#0d7aa3', accent_light='#4cc9f0', text='#e2f1f8', muted='#90b3c6'),
-    'Amethyst': dict(
-        bg='#050308', card='#0d0813', inset='#07040b', border='#261640', rim='#6a35ad',
-        accent='#7a2fd0', accent_light='#b987ff', text='#efe7fa', muted='#ad9dc8'),
+        bg='#031a2c', card='#0a3250', inset='#052640', border='#14527a', rim='#2ec4e8',
+        accent='#0e86b0', accent_light='#5ad7f7', text='#e6f6fd', muted='#9cc4d8',
+        hues=['#0e86b0', '#16a39a', '#2a6fc4', '#0b7a8f', '#3a8fd0']),
+    'Emerald': dict(
+        bg='#06150e', card='#0e2a1c', inset='#0a2015', border='#1f5239', rim='#3ddc97',
+        accent='#168a55', accent_light='#6df0b3', text='#e4f8ee', muted='#98c4ac',
+        hues=['#1f9d63', '#2f8f9a', '#7fa82a', '#1b8a74', '#4aa84a']),
     'Graphite': dict(
-        bg='#0a0b0d', card='#16181c', inset='#101215', border='#2a2e35', rim='#5b6471',
-        accent='#4f5b6b', accent_light='#9fb3c8', text='#e6e9ee', muted='#98a1ad'),
+        bg='#101113', card='#202226', inset='#17181b', border='#3a3d44', rim='#8b94a3',
+        accent='#59657a', accent_light='#b9c6d8', text='#eceff3', muted='#a0a8b4',
+        hues=['#59657a', '#6a6f78', '#4f7080', '#7a6a78', '#5f7a66']),
+    'Rainbow': dict(
+        bg='#05050a', card='#10101c', inset='#08080f', border='#2c2c4a', rim='#ff2bd6',
+        accent='#b43cff', accent_light='#00e5ff', text='#ffffff', muted='#c4c4ea',
+        glint='#ff9bf0', glow='#7a1fff',
+        neon=['#ff2d55', '#00e5ff', '#ffe600', '#b24bff', '#39ff14', '#ff2bd6', '#ff8a00', '#2979ff',
+              '#00ffa6', '#ff5ec8'],
+        kinds=dict(primary=('#e01ec0', '#7a0fb8', '#ffe600', 'white', False),
+                   dark=('#1f6bff', '#0b2a9a', '#7dffea', 'white', False),
+                   soft=('#1c1c34', '#0b0b16', '#8a5cff', '#ffffff', True)),
+        hues=['#ff2d55', '#00e5ff', '#ffe600', '#b24bff', '#39ff14']),
 }
 DEFAULT_THEME = 'Ruby'
 current_theme = DEFAULT_THEME
@@ -940,6 +1295,11 @@ def build_palette(name):
     out['tip_fg'] = d('tip_fg', mix(accl, '#FFFFFF', 0.35))
     out['tip_body'] = d('tip_body', mix(card, bg, 0.3))
     out['highlight'] = d('highlight', mix(accl, '#FFFFFF', 0.3))
+    out['glint'] = d('glint', mix(accl, '#FFFFFF', 0.05))
+    out['glow'] = d('glow', darken(acc, 0.35))
+    out['frame'] = d('frame', '#000000')
+    out['neon'] = list(p.get('neon') or [])
+    out['rainbow_rim'] = bool(out['neon'])
     out['title_shadow'] = d('title_shadow', darken(acc, 0.85))
     out['log_fg'] = d('log_fg', mix(text, accl, 0.1))
     out['log_warn'] = d('log_warn', '#FFC857')
@@ -959,8 +1319,10 @@ def build_palette(name):
     out['off_fg'] = d('off_fg', mix(text, muted, 0.25))
 
     ratios = [1.09, 0.97, 1.18, 0.87, 0.74]
-    titles = p.get('titles') or [(_scaled(acc, r), darken(_scaled(acc, r), 0.54), darken(_scaled(acc, r), 0.8))
-                                 for r in ratios]
+    hues = p.get('hues')                      # a few different colors for the panel title bubbles
+    titles = p.get('titles') or ([(darken(c, 0.16), darken(c, 0.6), darken(c, 0.82)) for c in hues] if hues else
+                                 [(_scaled(acc, r), darken(_scaled(acc, r), 0.54), darken(_scaled(acc, r), 0.8))
+                                  for r in ratios])
     out['titles'] = titles
     out['btn_label'] = d('btn_label', _readable_on(*[t[0] for t in titles], *[t[1] for t in titles]))
     return out
@@ -971,6 +1333,7 @@ def apply_palette(name):
     global BG, CARD, INSET, BORDER, RIM, RUBY, RUBY_LIGHT, RUBY_DARK, TEXT, WINE, MUTED, LOG_BG, LOG_FG
     global SURFACE, SURFACE_HI, SCROLL, FIELD, DEEP, MENU_BG, TIP_BG, TIP_HOVER, TIP_FG, TIP_BODY
     global ON_ACCENT, BTN_LABEL, TITLE_SHADOW, LOG_WARN, LOG_GOOD, LOG_INFO, LOG_DIM, HIGHLIGHT
+    global GLINT, GLOW, FRAME, RAINBOW_RIM, NEON
     global current_theme
     if name not in THEMES:
         name = DEFAULT_THEME
@@ -987,7 +1350,10 @@ def apply_palette(name):
     ON_ACCENT, BTN_LABEL, TITLE_SHADOW = p['on_accent'], p['btn_label'], p['title_shadow']
     LOG_WARN, LOG_GOOD, LOG_INFO, LOG_DIM = p['log_warn'], p['log_good'], p['log_info'], p['log_dim']
     HIGHLIGHT = p['highlight']
+    GLINT, GLOW, FRAME, RAINBOW_RIM = p['glint'], p['glow'], p['frame'], p['rainbow_rim']
+    NEON[:] = p['neon']
     TITLE_REDS[:] = p['titles']
+    _make_roles_distinct()
     CrystalButton.KINDS.clear()
     CrystalButton.KINDS.update(
         primary=p['primary'], dark=p['dark'], soft=p['soft'],
@@ -1009,4 +1375,110 @@ def _saved_theme():
         return DEFAULT_THEME
 
 
-apply_palette(_saved_theme())
+
+
+# ---- switching the theme while the window is open --------------------------------------------------
+_PALETTE_NAMES = ('BG', 'CARD', 'INSET', 'BORDER', 'RIM', 'RUBY', 'RUBY_LIGHT', 'RUBY_DARK', 'TEXT', 'MUTED',
+                  'LOG_BG', 'LOG_FG', 'SURFACE', 'SURFACE_HI', 'SCROLL', 'FIELD', 'DEEP', 'MENU_BG', 'TIP_BG',
+                  'TIP_HOVER', 'TIP_FG', 'TIP_BODY', 'ON_ACCENT', 'BTN_LABEL', 'TITLE_SHADOW', 'LOG_WARN',
+                  'LOG_GOOD', 'LOG_INFO', 'LOG_DIM', 'HIGHLIGHT', 'GLINT', 'GLOW', 'FRAME')
+
+def _make_roles_distinct():
+    """Two roles that ended up with the very same color (white text and a white rim in the high contrast
+    themes, say) are told apart by one invisible step in the blue channel, so a theme switch on the open
+    window always knows which role a widget's color belongs to."""
+    g = globals()
+    seen = set()
+    for name in _PALETTE_NAMES:
+        if name == 'LOG_BG':
+            continue                                  # the log shares the sunken-box color on purpose
+        value = str(g[name]).lower()
+        if len(value) != 7 or not value.startswith('#'):
+            continue
+        r, gr, b = _rgb(value)
+        step = 0
+        while value in seen:                          # try b+1, b-1, b+2, b-2 ... until one is free
+            step += 1
+            nb = b + (step + 1) // 2 * (1 if step % 2 else -1)
+            value = _hex((r, gr, min(255, max(0, nb))))
+            if step > 600:
+                break
+        seen.add(value)
+        g[name] = value
+    g['LOG_BG'] = g['INSET']
+
+
+# the color options of plain Tk widgets (and of menu entries)
+_COLOR_OPTIONS = ('bg', 'background', 'fg', 'foreground', 'activebackground', 'activeforeground',
+                  'highlightbackground', 'highlightcolor', 'insertbackground', 'selectbackground',
+                  'selectforeground', 'disabledforeground', 'disabledbackground', 'readonlybackground',
+                  'troughcolor', 'selectcolor')
+
+
+def _recolor(widget, mapping):
+    """Gives a plain Tk widget the new color for every color option that still has an old palette color."""
+    if isinstance(widget, ttk.Widget):
+        return                                  # ttk widgets follow their styles
+    before = {}
+    for option in _COLOR_OPTIONS:                 # read every old color first: 'fg' and 'foreground' are the same
+        try:                                      # option, and a color must never be changed twice
+            before[option] = str(widget.cget(option)).lower()
+        except Exception:
+            continue
+    for option, current in before.items():
+        new = mapping.get(current)
+        if new:
+            try:
+                tk.Misc.configure(widget, **{option: new})
+            except Exception:
+                pass
+    if isinstance(widget, tk.Menu):
+        try:
+            last = widget.index('end')
+        except Exception:
+            last = None
+        for i in range(0 if last is not None else 1, (last or -1) + 1):
+            for option in ('background', 'foreground', 'activebackground', 'activeforeground', 'selectcolor'):
+                try:
+                    new = mapping.get(str(widget.entrycget(i, option)).lower())
+                except Exception:
+                    continue
+                if new:
+                    try:
+                        widget.entryconfigure(i, **{option: new})
+                    except Exception:
+                        pass
+
+
+def _walk(widget, mapping):
+    _recolor(widget, mapping)
+    redraw = getattr(widget, 'retheme', None)
+    if callable(redraw):
+        try:
+            redraw()
+        except Exception as e:
+            print(f'[!] Theme: could not redraw {widget.winfo_class()}: {e}')
+    for child in list(widget.winfo_children()):    # after the redraw: it may have made new children
+        _walk(child, mapping)
+
+
+def retheme(root, name):
+    """Switches the open window to theme NAME: every color is changed in place, nothing is rebuilt, so the
+    lists, the log and the running numbers stay as they are."""
+    if name not in THEMES:
+        return False
+    snapshot = lambda: {n: globals()[n] for n in _PALETTE_NAMES}
+    old = snapshot()
+    apply_palette(name)
+    new = snapshot()
+    mapping = {}
+    for key, value in old.items():
+        if str(value).lower() != str(new[key]).lower():
+            mapping.setdefault(str(value).lower(), new[key])
+    apply_theme(root)
+    _walk(root, mapping)
+    root.update_idletasks()
+    return True
+
+
+apply_palette(_saved_theme())          # the saved theme is active from the moment this module is imported

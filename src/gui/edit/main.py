@@ -65,20 +65,19 @@ class Edit(Tab):
         self.after(300, self._tick)
 
     def set_compact(self, on):
-        """Compact: just the minimap with the position card under it (routine, editor and the recorded
-        positions are hidden)."""
+        """Compact: the minimap with the position card and the recorded positions under it (the routine
+        and the editor are hidden)."""
         self.minimap.set_compact(on)
         if on:
             self.lower.grid_remove()
-            self.record.grid_remove()
             self.left.rowconfigure(1, weight=0)
             self.left.grid_configure(padx=0)
             self.right.rowconfigure(0, weight=0, uniform='')
-            self.right.rowconfigure(1, weight=0, uniform='')
-            self.live.grid_configure(pady=(12, 0))
+            self.right.rowconfigure(1, weight=1, uniform='')
+            self.live.grid_configure(pady=(12, 12))
             self.right.grid_configure(row=1, column=0, padx=0, pady=0)
             self.body.rowconfigure(0, weight=0)          # the position card sits right under the minimap
-            self.body.rowconfigure(1, weight=0)
+            self.body.rowconfigure(1, weight=1)          # and the recorded positions fill what is left
         else:
             self.right.grid_configure(row=0, column=1)
             self.body.rowconfigure(0, weight=1)
@@ -86,7 +85,6 @@ class Edit(Tab):
             self.left.grid_configure(padx=(0, 12))
             self.left.rowconfigure(1, weight=1)
             self.lower.grid()
-            self.record.grid()
             self.live.grid_configure(pady=(0, 12))
             self.right.rowconfigure(0, weight=2, uniform='side')
             self.right.rowconfigure(1, weight=3, uniform='side')

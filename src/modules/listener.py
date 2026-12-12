@@ -12,8 +12,8 @@ from datetime import datetime
 class Listener(Configurable):
     DEFAULT_CONFIG = {
         'Start/stop': 'insert',
-        'Reload routine': 'f6',
-        'Record position': 'f7'
+        'Record position': 'f7',
+        'Compact mode': 'f6'            # shows / hides the small window; works while the game is in front
     }
     BLOCK_DELAY = 1         # Delay after blocking restricted button press
 
@@ -26,6 +26,7 @@ class Listener(Configurable):
         self.enabled = False
         self.ready = False
         self.block_time = 0
+        self._compact_down = False
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
 
@@ -48,10 +49,13 @@ class Listener(Configurable):
         while True:
             try:
                 if self.enabled:
+                    key = self.config.get('Compact mode')       # one press = one switch (holding it does nothing more)
+                    down = bool(key) and kb.is_pressed(key)
+                    if down and not self._compact_down:
+                        Listener.toggle_compact()
+                    self._compact_down = down
                     if kb.is_pressed(self.config['Start/stop']):
                         Listener.toggle_enabled()
-                    elif kb.is_pressed(self.config['Reload routine']):
-                        Listener.reload_routine()
                     elif self.restricted_pressed('Record position'):
                         Listener.record_position()
                 time.sleep(0.01)
@@ -71,7 +75,7 @@ class Listener(Configurable):
                 return True
             now = time.time()
             if now - self.block_time > Listener.BLOCK_DELAY:
-                print(f"\n[!] Cannot use '{action}' while Auto Maple is enabled")
+                print(f"\n[!] Cannot use '{action}' while MapleAI is enabled")
                 self.block_time = now
         return False
 
@@ -98,14 +102,11 @@ class Listener(Configurable):
         time.sleep(0.267)
 
     @staticmethod
-    def reload_routine():
-        Listener.recalibrate_minimap()
-
-        config.routine.load(config.routine.path)
-
-        winsound.Beep(523, 200)     # C5
-        winsound.Beep(659, 200)     # E5
-        winsound.Beep(784, 200)     # G5
+    def toggle_compact():
+        """Asks the window to switch compact mode (the window does it on its own thread)."""
+        gui = getattr(config, 'gui', None)
+        if gui is not None:
+            gui.request_compact_toggle()
 
     @staticmethod
     def recalibrate_minimap():

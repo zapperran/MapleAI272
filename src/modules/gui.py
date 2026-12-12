@@ -26,11 +26,12 @@ class GUI:
         width = min(GUI.SIZE[0], self.root.winfo_screenwidth() - 20)
         height = min(GUI.SIZE[1], self.root.winfo_screenheight() - 80)
         self.root.geometry(f'{width}x{height}')
-        self.root.minsize(width, height)
-        self._compact = False
-        self._full_size = (width, height)      # the size to come back to when compact mode is switched off
-        self._full_min = (width, height)
-        self.root.resizable(True, True)       # lets the maximize button work (the layout stretches to fit)
+        self._compact = False                  # which layout is showing; it follows the window size
+        self._compact_request = False
+        self._sync_job = None
+        self._full_size = (width, height)      # the size to come back to when the Compact button is pressed again
+        self._full_min = (width, height)       # at least this big (or maximized): the full layout, otherwise compact
+        self.root.resizable(True, True)
         theme.apply_theme(self.root)
         self.root.configure(bg=theme.BG)
 
@@ -55,6 +56,7 @@ class GUI:
         self.settings = Settings(self.navigation)
 
         self.tabs.build()
+        self.root.minsize(*self._compact_min())
         self.navigation.pack(expand=True, fill='both')
         self.navigation.bind('<<NotebookTabChanged>>', self._resize_window)
         self.root.focus()
@@ -63,41 +65,99 @@ class GUI:
 
         # Build every page now, while the window is still invisible, then show it (once)
         self._prewarm()
+        self.root.bind('<Configure>', self._on_configure)      # the layout follows the window size from now on
         # Restore previous session after a short delay (so window is shown)
         self.root.after(150, self._restore_session)
 
     def _toggle_compact(self):
         self.set_compact(not self._compact)
 
+    def request_compact_toggle(self):
+        """Called from the keyboard thread: Tk must only be touched on its own thread, so the request is
+        picked up by the window a moment later."""
+        self._compact_request = True
+
+    def _poll_requests(self):
+        if self._compact_request:
+            self._compact_request = False
+            self.set_compact(not self._compact)
+        self.root.after(60, self._poll_requests)
+
+    def _compact_min(self):
+        """The smallest the window can be made: the button strip has to fit."""
+        self.root.update_idletasks()
+        need = self.tabs.winfo_reqwidth() + 44
+        return (min(need, self.root.winfo_screenwidth() - 20), min(600, self.root.winfo_screenheight() - 80))
+
     def set_compact(self, on, save=True):
-        """Compact mode: a small window with just the essentials of each page (the View page shows the
-        minimap and the activity log, Edit the minimap and the position, Settings the controls and the
-        frequent skill). Switching it off brings the window back to the size it had."""
+        """The Compact button / hotkey: resizes the window to the small size (or back to the size it had).
+        The layout itself follows the window size, so dragging the edges or maximizing works the same way."""
         on = bool(on)
         if on == self._compact:
             return
         root = self.root
+        shown = root.winfo_ismapped()
+        if shown and root.state() == 'zoomed':
+            root.state('normal')
+        w, h = root.winfo_width(), root.winfo_height()
         if on:
-            if root.winfo_ismapped() and root.winfo_width() > 200:
-                self._full_size = (root.winfo_width(), root.winfo_height())     # also remembers a resized window
-            need = self.tabs.winfo_reqwidth() + 44        # the button strip must fit
-            w = min(max(GUI.COMPACT_SIZE[0], need), root.winfo_screenwidth() - 20)
-            h = min(GUI.COMPACT_SIZE[1], root.winfo_screenheight() - 80)
-            root.minsize(w, h)
-            size = (w, h)
+            if shown and w >= self._full_min[0] and h >= self._full_min[1]:
+                self._full_size = (w, h)
+            size = (min(max(GUI.COMPACT_SIZE[0], self._compact_min()[0]), root.winfo_screenwidth() - 20),
+                    min(GUI.COMPACT_SIZE[1], root.winfo_screenheight() - 80))
         else:
-            root.minsize(*self._full_min)
             size = (max(self._full_size[0], self._full_min[0]), max(self._full_size[1], self._full_min[1]))
+        root.geometry(f'{size[0]}x{size[1]}')
+        self._apply_layout(on)                    # no waiting for the resize event: one repaint, already finished
+        if save:
+            prefs.set('compact', on)
+
+    def _on_configure(self, event):
+        if event.widget is not self.root or self._sync_job is not None:
+            return
+        self._sync_job = self.root.after(30, self._sync_layout)
+
+    def _sync_layout(self):
+        """Full layout when the window is big enough (or maximized), compact layout when it is smaller."""
+        self._sync_job = None
+        root = self.root
+        if not root.winfo_ismapped():
+            return
+        w, h = root.winfo_width(), root.winfo_height()
+        zoomed = root.state() == 'zoomed'
+        want = (not zoomed) and (w < self._full_min[0] or h < self._full_min[1])
+        if want != self._compact:
+            self._apply_layout(want)
+            prefs.set('compact', want)
+        if not want and not zoomed:
+            self._full_size = (w, h)              # remembers the size the person chose
+
+    def _apply_layout(self, on):
         self._compact = on
         for page in (self.view, self.edit, self.settings):
             try:
                 page.set_compact(on)
             except Exception as e:
                 print(f'[!] Compact mode: {e}')
-        root.geometry(f'{size[0]}x{size[1]}')
         self.tabs.set_toggle(on)
-        if save:
-            prefs.set('compact', on)
+        self.root.update_idletasks()
+        self._finish_draw(self.root)
+
+    def _finish_draw(self, widget):
+        """Draws every panel that is still waiting for its resize delay, and the two minimaps."""
+        stack = [widget]
+        while stack:
+            w = stack.pop()
+            if isinstance(w, theme.Card):
+                w.flush()
+            stack.extend(w.winfo_children())
+        for page in (self.view, self.edit):
+            try:
+                if page.winfo_ismapped():
+                    page.minimap.display_minimap()
+            except Exception:
+                pass
+        widget.update_idletasks()
 
     def _prewarm(self):
         """Visits every page once while the window is invisible, so the panel images are already built
@@ -106,6 +166,7 @@ class GUI:
             for tab in self.navigation.tabs():
                 self.navigation.select(tab)
                 self.root.update()
+            self._warm_other_layout()
             self.navigation.select(self.navigation.tabs()[0])
             self.root.update()
         except Exception:
@@ -115,6 +176,26 @@ class GUI:
                 self.root.attributes('-alpha', 1.0)
             except Exception:
                 pass
+
+    def _warm_other_layout(self):
+        """Builds the panel pictures of the layout that is NOT showing (still invisible), so the first press of
+        the Compact button is as quick as every later one."""
+        root = self.root
+        was = self._compact
+        old = root.winfo_geometry()
+        if was:
+            size = (max(self._full_size[0], self._full_min[0]), max(self._full_size[1], self._full_min[1]))
+        else:
+            size = (min(max(GUI.COMPACT_SIZE[0], self._compact_min()[0]), root.winfo_screenwidth() - 20),
+                    min(GUI.COMPACT_SIZE[1], root.winfo_screenheight() - 80))
+        root.geometry(f'{size[0]}x{size[1]}')
+        self._apply_layout(not was)
+        for tab in self.navigation.tabs():
+            self.navigation.select(tab)
+            root.update()
+        root.geometry(old.split('+')[0])
+        self._apply_layout(was)
+        root.update()
 
     def _open_menu(self, button, menu):
         """Pops a menu up just under the glass button that was clicked."""
@@ -179,6 +260,7 @@ class GUI:
         """Starts the GUI as well as any scheduled functions."""
 
         self.root.after(300, self._tick_minimap)
+        self.root.after(200, self._poll_requests)
 
         layout_thread = threading.Thread(target=self._save_layout)
         layout_thread.daemon = True

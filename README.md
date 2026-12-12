@@ -31,9 +31,16 @@ character on the minimap, and plays by pressing keys, following a route of point
   runes solved, the attack speed presets, a *Chain skills while moving* tick box and an activity log.
 - **Edit:** the routine (points and their commands), an editor for the selected point, a larger minimap, the
   current position and a list of recorded positions. Recording a position can add it to the routine for you.
-- **Settings:** the controls (Start/stop, Reload routine, Record position, Interact), your in-game key bindings,
+- **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), your in-game key bindings,
   item buffs, pets and the skills table.
 - **File:** load a command book, a routine or a minimap. **Update:** keep this folder in sync with your GitHub repo.
+- **Compact mode:** the round button between the menus and the tabs (or its hotkey, F6 by default) shrinks the
+  window to just the essentials of each tab and back. The layout follows the window size: drag the edges and it
+  switches when the window gets small, and a maximized window always shows the full layout. In compact mode the
+  View tab shows the attack speed as three small icons (turtle, dog, rabbit).
+- **Themes:** the **Theme** menu changes the colors while the program is open. There are eleven, from the default
+  ruby to high contrast ones (Neon Yellow, Neon Green, High Contrast), Neon Blue Red and Rainbow, where every
+  panel gets its own neon color.
 
 ## Setting it up
 

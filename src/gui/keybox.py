@@ -51,6 +51,11 @@ class KeyBox(tk.Canvas):
         self.bind('<Leave>', lambda e: self._draw())
         self._draw()
 
+    def retheme(self):
+        tk.Canvas.configure(self, bg=theme.bg_of(self.master))
+        self.itemconfigure(self._x, fill=theme.RUBY_LIGHT)
+        self._draw()
+
     # ---- value ---------------------------------------------------------------------------------
     def get(self):
         return self._value

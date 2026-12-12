@@ -58,6 +58,7 @@ class View(Tab):
     def set_compact(self, on):
         """Compact: just the minimap and the activity log (the side panels are hidden)."""
         self.minimap.set_compact(on)
+        self.banner.set_compact(on)
         if on:
             self.right.grid_remove()
             self.left.grid_configure(padx=0)

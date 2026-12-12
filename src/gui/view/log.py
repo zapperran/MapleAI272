@@ -56,6 +56,13 @@ class ActivityLog(LabelFrame):
         if self._pinned:
             self.text.yview_moveto(1.0)
 
+    def retheme(self):
+        self.text.tag_config('warn', foreground=theme.LOG_WARN)
+        self.text.tag_config('good', foreground=theme.LOG_GOOD)
+        self.text.tag_config('info', foreground=theme.LOG_INFO)
+        self.text.tag_config('dim', foreground=theme.LOG_DIM)
+        theme.Card.retheme(self)
+
     def clear(self):
         self.text.config(state=tk.NORMAL)
         self.text.delete('1.0', tk.END)
