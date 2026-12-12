@@ -14,8 +14,9 @@ class Minimap(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Minimap', **kwargs)
 
-        self.WIDTH = 820
-        self.HEIGHT = 330
+        self.FULL_SIZE = (820, 330)
+        self.COMPACT_SIZE = (560, 240)
+        self.WIDTH, self.HEIGHT = self.FULL_SIZE
         self.canvas = tk.Canvas(self, bg=theme.CARD,
                                 width=self.WIDTH, height=self.HEIGHT,
                                 borderwidth=0, highlightthickness=0)
@@ -27,6 +28,18 @@ class Minimap(LabelFrame):
         # Reuse a single PhotoImage and update with paste() to avoid Tk/PIL memory leak
         # when repeatedly calling canvas.itemconfig(image=...) with new PhotoImages.
         self._photo = None
+
+    def set_compact(self, on):
+        """Switches between the full size picture and the smaller one used by the compact window."""
+        self.WIDTH, self.HEIGHT = self.COMPACT_SIZE if on else self.FULL_SIZE
+        self.canvas.configure(width=self.WIDTH, height=self.HEIGHT)
+        # the drawing buffers depend on the size: start them again
+        if self.container is not None:
+            self.canvas.delete(self.container)
+        self.container = None
+        self._photo = None
+        self._map_size = None
+        self._map_full = None
 
     def _smooth(self, pos):
         """The player's position as drawn: it eases toward the real one, so the one-pixel steps the minimap

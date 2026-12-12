@@ -480,26 +480,34 @@ class PillTabs(tk.Canvas):
 
     HEIGHT = 34
 
-    def __init__(self, parent, notebook, extras=(), **kwargs):
+    def __init__(self, parent, notebook, extras=(), toggle=None, **kwargs):
         super().__init__(parent, bg=bg_of(parent), bd=0, highlightthickness=0, height=self.HEIGHT, **kwargs)
         self.notebook = notebook
-        self.extras = list(extras)        # (label, callback) pairs shown after the pages, e.g. File / Update
+        self.extras = list(extras)        # (label, callback) pairs shown before the pages, e.g. File / Update
+        self.toggle = toggle              # (label, callback): an on / off button between the menus and the pages
+        self.toggle_on = False
+        self.toggle_button = None
         self.buttons = []
         self.extra_buttons = []
         notebook.bind('<<NotebookTabChanged>>', lambda e: self.refresh(), add='+')
 
     def build(self):
-        for b in self.buttons + self.extra_buttons:
+        for b in self.buttons + self.extra_buttons + ([self.toggle_button] if self.toggle_button else []):
             b.destroy()
         self.buttons = []
         self.extra_buttons = []
+        self.toggle_button = None
         self.delete('all')
         names = [self.notebook.tab(t, 'text') for t in self.notebook.tabs()]
         font = bold_font(9)
         widths = [max(66, font.measure(n) + 28) for n in names]
         extra_widths = [max(66, font.measure(label) + 28) for label, _ in self.extras]
         gap = 30 if self.extras else 0                 # File / Update sit at the far left, the pages further right
-        total = 6 + sum(w + 5 for w in extra_widths) + gap + sum(w + 5 for w in widths)
+        toggle_w = max(66, font.measure(self.toggle[0]) + 28) if self.toggle else 0
+        if self.toggle:
+            gap = 14                                   # a modest space on each side of the toggle
+        total = (6 + sum(w + 5 for w in extra_widths) + gap + sum(w + 5 for w in widths)
+                 + ((toggle_w + 5 + gap) if self.toggle else 0))
         self.configure(width=total + 1)
         self.create_image(0, 0, image=rounded_image(total, self.HEIGHT, BG, RIM, radius=self.HEIGHT / 2,
                                                     width=1.2), anchor='nw')
@@ -511,6 +519,13 @@ class PillTabs(tk.Canvas):
             x += w + 5
             self.extra_buttons.append(b)
         x += gap
+        if self.toggle:
+            b = CrystalButton(self, self.toggle[0], kind='dark' if self.toggle_on else 'soft',
+                              width=toggle_w, height=24, size=9)
+            b.configure(command=self.toggle[1])
+            self.create_window(x, 4, window=b, anchor='nw')
+            self.toggle_button = b
+            x += toggle_w + 5 + gap
         for i, (name, w) in enumerate(zip(names, widths)):
             b = CrystalButton(self, name, command=lambda i=i: self.notebook.select(i), kind='soft',
                               width=w, height=24, size=9)
@@ -518,6 +533,12 @@ class PillTabs(tk.Canvas):
             x += w + 5
             self.buttons.append(b)
         self.refresh()
+
+    def set_toggle(self, on):
+        """Lights the toggle button up (deep ruby) while it is on."""
+        self.toggle_on = bool(on)
+        if self.toggle_button is not None:
+            self.toggle_button.configure(kind='dark' if on else 'soft')
 
     def refresh(self):
         try:

@@ -5,13 +5,14 @@ import time
 import threading
 import tkinter as tk
 from tkinter import ttk
-from src.common import config, settings, session
+from src.common import config, settings, session, prefs
 from src.gui import Menu, View, Edit, Settings, theme
 
 
 class GUI:
     DISPLAY_FRAME_RATE = 15        # the minimap image is updated in place (no leak), so this can be higher
     SIZE = (1400, 880)             # the starting size of every page; the window can be made bigger
+    COMPACT_SIZE = (680, 740)      # the window in compact mode (the width grows if the button strip needs it)
 
     def __init__(self):
         config.gui = self
@@ -26,6 +27,9 @@ class GUI:
         height = min(GUI.SIZE[1], self.root.winfo_screenheight() - 80)
         self.root.geometry(f'{width}x{height}')
         self.root.minsize(width, height)
+        self._compact = False
+        self._full_size = (width, height)      # the size to come back to when compact mode is switched off
+        self._full_min = (width, height)
         self.root.resizable(True, True)       # lets the maximize button work (the layout stretches to fit)
         theme.apply_theme(self.root)
         self.root.configure(bg=theme.BG)
@@ -43,7 +47,7 @@ class GUI:
             ('File', lambda b: self._open_menu(b, self.menu.file)),
             ('Update', lambda b: self._open_menu(b, self.menu.update)),
             ('Theme', lambda b: self._open_menu(b, self.menu.theme)),
-        ])
+        ], toggle=('Compact', self._toggle_compact))
         self.tabs.pack(side=tk.LEFT)
 
         self.view = View(self.navigation)
@@ -54,11 +58,46 @@ class GUI:
         self.navigation.pack(expand=True, fill='both')
         self.navigation.bind('<<NotebookTabChanged>>', self._resize_window)
         self.root.focus()
+        if prefs.get('compact', False):
+            self.set_compact(True, save=False)       # start small, so the window only ever appears once
 
         # Build every page now, while the window is still invisible, then show it (once)
         self._prewarm()
         # Restore previous session after a short delay (so window is shown)
         self.root.after(150, self._restore_session)
+
+    def _toggle_compact(self):
+        self.set_compact(not self._compact)
+
+    def set_compact(self, on, save=True):
+        """Compact mode: a small window with just the essentials of each page (the View page shows the
+        minimap and the activity log, Edit the minimap and the position, Settings the controls and the
+        frequent skill). Switching it off brings the window back to the size it had."""
+        on = bool(on)
+        if on == self._compact:
+            return
+        root = self.root
+        if on:
+            if root.winfo_ismapped() and root.winfo_width() > 200:
+                self._full_size = (root.winfo_width(), root.winfo_height())     # also remembers a resized window
+            need = self.tabs.winfo_reqwidth() + 44        # the button strip must fit
+            w = min(max(GUI.COMPACT_SIZE[0], need), root.winfo_screenwidth() - 20)
+            h = min(GUI.COMPACT_SIZE[1], root.winfo_screenheight() - 80)
+            root.minsize(w, h)
+            size = (w, h)
+        else:
+            root.minsize(*self._full_min)
+            size = (max(self._full_size[0], self._full_min[0]), max(self._full_size[1], self._full_min[1]))
+        self._compact = on
+        for page in (self.view, self.edit, self.settings):
+            try:
+                page.set_compact(on)
+            except Exception as e:
+                print(f'[!] Compact mode: {e}')
+        root.geometry(f'{size[0]}x{size[1]}')
+        self.tabs.set_toggle(on)
+        if save:
+            prefs.set('compact', on)
 
     def _prewarm(self):
         """Visits every page once while the window is invisible, so the panel images are already built

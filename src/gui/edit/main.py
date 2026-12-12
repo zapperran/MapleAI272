@@ -26,7 +26,9 @@ class Edit(Tab):
         body.columnconfigure(1, weight=0)
         body.rowconfigure(0, weight=1)
 
+        self.body = body
         left = tk.Frame(body, bg=theme.BG)
+        self.left = left
         left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 12))
         left.columnconfigure(0, weight=1)
         left.rowconfigure(1, weight=1)
@@ -35,6 +37,7 @@ class Edit(Tab):
         self.minimap.grid(row=0, column=0, sticky=tk.EW)
 
         lower = tk.Frame(left, bg=theme.BG)
+        self.lower = lower
         lower.grid(row=1, column=0, sticky=tk.NSEW, pady=(12, 0))
         lower.columnconfigure(0, weight=1, uniform='lower')
         lower.columnconfigure(1, weight=1, uniform='lower')
@@ -45,6 +48,7 @@ class Edit(Tab):
         self.editor.grid(row=0, column=1, sticky=tk.NSEW, padx=(6, 0))
 
         right = tk.Frame(body, bg=theme.BG)
+        self.right = right
         right.grid(row=0, column=1, sticky=tk.NSEW)
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=2, uniform='side')
@@ -59,6 +63,33 @@ class Edit(Tab):
             part.parent = self
 
         self.after(300, self._tick)
+
+    def set_compact(self, on):
+        """Compact: just the minimap with the position card under it (routine, editor and the recorded
+        positions are hidden)."""
+        self.minimap.set_compact(on)
+        if on:
+            self.lower.grid_remove()
+            self.record.grid_remove()
+            self.left.rowconfigure(1, weight=0)
+            self.left.grid_configure(padx=0)
+            self.right.rowconfigure(0, weight=0, uniform='')
+            self.right.rowconfigure(1, weight=0, uniform='')
+            self.live.grid_configure(pady=(12, 0))
+            self.right.grid_configure(row=1, column=0, padx=0, pady=0)
+            self.body.rowconfigure(0, weight=0)          # the position card sits right under the minimap
+            self.body.rowconfigure(1, weight=0)
+        else:
+            self.right.grid_configure(row=0, column=1)
+            self.body.rowconfigure(0, weight=1)
+            self.body.rowconfigure(1, weight=0)
+            self.left.grid_configure(padx=(0, 12))
+            self.left.rowconfigure(1, weight=1)
+            self.lower.grid()
+            self.record.grid()
+            self.live.grid_configure(pady=(0, 12))
+            self.right.rowconfigure(0, weight=2, uniform='side')
+            self.right.rowconfigure(1, weight=3, uniform='side')
 
     def _tick(self):
         """Keeps the position card current while this page is showing."""

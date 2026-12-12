@@ -22,6 +22,7 @@ class View(Tab):
         self.banner.grid(row=0, column=0, sticky=tk.EW, padx=18, pady=(8, 4))
 
         body = tk.Frame(self, bg=theme.BG)
+        self.body = body
         body.grid(row=1, column=0, sticky=tk.NSEW, padx=18, pady=(4, 16))
         body.grid_columnconfigure(0, weight=1)
         body.grid_columnconfigure(1, weight=0)
@@ -29,6 +30,7 @@ class View(Tab):
 
         # left: the minimap on top, the (large) activity log under it
         left = tk.Frame(body, bg=theme.BG)
+        self.left = left
         left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 12))
         left.grid_columnconfigure(0, weight=1)
         left.grid_rowconfigure(1, weight=1)
@@ -39,6 +41,7 @@ class View(Tab):
 
         # right: three panels that share the full height
         right = tk.Frame(body, bg=theme.BG)
+        self.right = right
         right.grid(row=0, column=1, sticky=tk.NSEW)
         right.grid_columnconfigure(0, weight=1)
         for row, weight in enumerate((3, 6, 3)):
@@ -51,6 +54,16 @@ class View(Tab):
         self.combat.grid(row=2, column=0, sticky=tk.NSEW)
 
         self.after(300, self._refresh)
+
+    def set_compact(self, on):
+        """Compact: just the minimap and the activity log (the side panels are hidden)."""
+        self.minimap.set_compact(on)
+        if on:
+            self.right.grid_remove()
+            self.left.grid_configure(padx=0)
+        else:
+            self.right.grid()
+            self.left.grid_configure(padx=(0, 12))
 
     def _refresh(self):
         """Updates the live parts of this page a few times per second."""

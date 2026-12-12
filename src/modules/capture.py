@@ -87,10 +87,33 @@ def _match_corner(frame, template):
     return top_left, bottom_right, score
 
 
+# The minimap window is never bigger than this (px, at scale 1.0), so the bottom-right corner is only
+# searched for that far from the top-left one. Without this limit a rounded corner somewhere else on the
+# screen (a button, another window) could be picked instead, and the "minimap" would be far too big.
+MM_MAX_SIZE = (620, 430)
+
+# Among corner matches that are nearly as good as the best one, the one closest to the top-left corner wins
+MM_CORNER_SLACK = 0.10
+
+
+def _nearest_peak(result, slack):
+    """Of the local maxima of RESULT scoring within SLACK of its best value, the one nearest the top-left.
+    :return: ((x, y), score)"""
+
+    best = float(result.max())
+    if best >= 0.97:                    # an (almost) perfect match is the corner itself: do not look for a nearer one
+        slack = 0.0
+    peaks = (result >= best - slack) & (result == cv2.dilate(result, np.ones((7, 7), np.uint8)))
+    ys, xs = np.nonzero(peaks)
+    i = int(np.argmin(xs + ys))
+    return (int(xs[i]), int(ys[i])), float(result[ys[i], xs[i]])
+
+
 def _minimap_bounds(frame):
     """
     Locates the minimap inside FRAME from its two window corners. The bottom-right corner is
-    only searched for below and to the right of the top-left one, so it cannot match look-alike
+    only searched for below and to the right of the top-left one and no further away than the
+    biggest possible minimap, and the nearest good match wins, so it cannot match look-alike
     edges elsewhere on the screen.
     :return: (mm_tl, mm_br, min_score)
     """
@@ -107,17 +130,21 @@ def _minimap_bounds(frame):
         tl, _, tl_score = _match_corner(frame, tl_t)
         x0 = tl[0] + round(MM_MIN_CORNER_GAP[0] * s)
         y0 = tl[1] + round(MM_MIN_CORNER_GAP[1] * s)
-        sub = frame[y0:, x0:]
+        sub = frame[y0:y0 + round(MM_MAX_SIZE[1] * s), x0:x0 + round(MM_MAX_SIZE[0] * s)]
         if sub.shape[0] < br_t.shape[0] or sub.shape[1] < br_t.shape[1]:
             continue
-        _, br, br_score = _match_corner(sub, br_t)
+        result = cv2.matchTemplate(sub, br_t, cv2.TM_CCOEFF_NORMED)
+        (bx, by), br_score = _nearest_peak(result, MM_CORNER_SLACK)
+        br = (bx + br_t.shape[1] + x0, by + br_t.shape[0] + y0)
         score = min(tl_score, br_score)
-        if best is None or score > best[0]:
-            best = (score, s, tl, (br[0] + x0, br[1] + y0))
+        # the original size is preferred: another scale has to be clearly better to win
+        rank = score - 0.03 * abs(np.log2(s))
+        if best is None or rank > best[0]:
+            best = (rank, score, s, tl, br)
 
     if best is None:
         return (0, 0), (PT_WIDTH, PT_HEIGHT), 0.0
-    score, s, tl, br = best
+    _, score, s, tl, br = best
     mm_tl = (tl[0] + round(MM_TL_OFFSET[0] * s), tl[1] + round(MM_TL_OFFSET[1] * s))
     mm_br = (
         max(mm_tl[0] + PT_WIDTH, br[0] - round(MM_BR_OFFSET[0] * s)),
@@ -328,7 +355,7 @@ class Capture:
                 print('\n[!] Could not find the minimap (best corner match '
                       f'{score:.2f}, need {MM_MATCH_THRESHOLD:.2f}). Be logged in on a map '
                       '(not the login screen), and make sure nothing covers the top-left of '
-                      'the game, including the Auto Maple window. Retrying in 1 second')
+                      'the game, including the MapleAI window. Retrying in 1 second')
                 time.sleep(1)
                 continue
             if use_monitor:
