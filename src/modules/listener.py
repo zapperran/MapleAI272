@@ -83,6 +83,18 @@ class Listener(Configurable):
     def toggle_enabled():
         """Resumes or pauses the current routine. Plays a sound to notify the user."""
 
+        tracker = getattr(config, 'tracker', None)
+        if tracker is not None:
+            if tracker.cancel_hold():                       # paused for the Inventory window: this key cancels the run
+                sounds.play('stop')
+                return
+            if not config.enabled and not tracker.can_start():
+                gui = getattr(config, 'gui', None)
+                if gui is not None:
+                    gui.show_toast('Open the Inventory window', 'MapleAI only starts while the Inventory window is '
+                                   'showing, so your earnings can be tracked. (Turn this off on the Profits page.)', 5)
+                return
+
         config.bot.rune_active = False
 
         if not config.enabled:
@@ -90,6 +102,8 @@ class Listener(Configurable):
 
         config.enabled = not config.enabled
         utils.print_state()
+        if config.enabled:
+            Listener._announce_rune_cooldown()
 
         # Start and stop have their own sounds (assets/alerts/start.wav and stop.wav). They play in the
         # background; if they can't play, fall back to the old beeps.
@@ -100,6 +114,27 @@ class Listener(Configurable):
             if not sounds.play('stop'):
                 winsound.Beep(523, 333)     # C5
         time.sleep(0.267)
+
+    @staticmethod
+    def _announce_rune_cooldown():
+        """Started while the rune cooldown is running: a sound and a short popup say so, so nobody wonders why
+        a rune that is on the map is being left alone."""
+        def watch():
+            end = time.time() + 2.5           # the buff bar is looked at a few times a second
+            while time.time() < end and config.enabled:
+                cooldown = getattr(config, 'rune_cooldown', None)
+                if cooldown is not None and cooldown.active:
+                    config.cooldown_sound_at = time.time()      # (the capture loop skips its own sound for a moment)
+                    sounds.play('rune_cooldown', volume=0.8)
+                    gui = getattr(config, 'gui', None)
+                    if gui is not None:
+                        gui.show_toast('Rune cooldown detected',
+                                       'A rune cooldown is running. MapleAI keeps farming and will go for the next '
+                                       'rune automatically as soon as the cooldown is over.', 6)
+                    print('[~] Rune cooldown detected at start - the next rune is taken when it ends.')
+                    return
+                time.sleep(0.1)
+        threading.Thread(target=watch, daemon=True).start()
 
     @staticmethod
     def toggle_compact():

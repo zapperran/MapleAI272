@@ -87,6 +87,7 @@ ENABLE_ALERTS = False
 
 # Seconds between rune checks (0.025 = 40 times a second). The check only looks at the small minimap.
 RUNE_CHECK_INTERVAL = 0.025
+RUNE_MATCH_THRESHOLD = 0.85        # real runes score 0.92 to 1.0 on the minimap, everything else under 0.2
 
 
 def get_alert_path(name):
@@ -245,9 +246,13 @@ class Notifier:
                 config.bot.rune_active = False      # the cooldown started or is still running: forget this rune
             if config.enabled and not config.bot.rune_active:
                 minimap = config.capture.minimap.get('minimap') if config.capture.minimap else None
-                if minimap is not None and config.routine.sequence:
+                if minimap is None:
+                    self._rune_note('no_minimap', 'The rune check has no minimap picture to look at (the minimap is '
+                                    'not found right now)')
+                if minimap is not None:
+                    # (a rune is looked for even when no points are placed: it must never depend on them)
                     filtered = utils.filter_color(minimap, RUNE_RANGES)
-                    matches = utils.multi_match(filtered, RUNE_TEMPLATE, threshold=0.9)
+                    matches = utils.multi_match(filtered, RUNE_TEMPLATE, threshold=RUNE_MATCH_THRESHOLD)
                     if matches and cooldown is not None:
                         # A rune is on the map: look at the buff bar right now (not the 0.2 s old snapshot), so a
                         # rune that spawned during the cooldown is skipped without walking to it.
@@ -268,15 +273,48 @@ class Notifier:
                         print('\n[~] The rune cooldown ended: going for the rune')
                     if not matches and not on_cd:
                         self._rune_waiting = False
+                    if not matches and not on_cd:
+                        self._rune_near_miss(filtered)
                     if matches:
                         abs_rune_pos = (matches[0][0], matches[0][1])
                         config.bot.rune_pos = utils.convert_to_relative(abs_rune_pos, minimap)
-                        distances = list(map(distance_to_rune, config.routine.sequence))
-                        index = np.argmin(distances)
-                        config.bot.rune_closest_pos = config.routine[index].location
+                        if config.routine.sequence:
+                            distances = list(map(distance_to_rune, config.routine.sequence))
+                            index = np.argmin(distances)
+                            config.bot.rune_closest_pos = config.routine[index].location
+                        else:
+                            self._rune_note('no_points', 'A rune was found, but no points are placed on the map yet, '
+                                            'so MapleAI can only line up with it from where it stands')
                         config.bot.rune_active = True
+                        print(f'\n[rune] A rune was found on the minimap at '
+                              f'({config.bot.rune_pos[0]:.3f}, {config.bot.rune_pos[1]:.3f})')
                         self._ping('rune_appeared', volume=0.75)
             time.sleep(RUNE_CHECK_INTERVAL)
+
+    def _rune_note(self, key, text, every=20.0):
+        """Says something about the rune check in the log, at most once per EVERY seconds for each KEY."""
+        notes = self.__dict__.setdefault('_rune_notes', {})
+        now = time.time()
+        if now - notes.get(key, 0.0) >= every:
+            notes[key] = now
+            print(f'\n[rune] {text}')
+
+    def _rune_near_miss(self, filtered):
+        """A pink marker is on the minimap but it did not match the rune picture: say so (a few times a minute at
+        most), so a missed rune is never a silent failure."""
+        now = time.time()
+        if now - getattr(self, '_near_checked', 0.0) < 2.0:
+            return
+        self._near_checked = now
+        mask = filtered if filtered.ndim == 2 else cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
+        if int(np.count_nonzero(mask)) < 8:
+            return
+        shape = RUNE_TEMPLATE
+        if mask.shape[0] < shape.shape[0] or mask.shape[1] < shape.shape[1]:
+            return
+        score = float(cv2.matchTemplate(mask, shape, cv2.TM_CCOEFF_NORMED).max())
+        self._rune_note('near_miss', f'Something rune-colored is on the minimap but it does not look like the '
+                        f'rune (match {score:.2f}, needs {RUNE_MATCH_THRESHOLD:.2f})', every=15.0)
 
     def _alert(self, name, volume=0.75):
         """

@@ -515,6 +515,10 @@ class Routine:
             else:
                 print(f'[~] Auto routine: using the remembered bottom level (y={self.bottom_y:.3f}).')
             self.bottom_y = config.bottom_y = place_y
+        elif info.get('near'):
+            self._forget_bottom()
+            print(f'[~] Auto routine: you are a little above the ground (y={py:.3f}); the ground zones use the '
+                  f'ground height the minimap shows.')
         elif info.get('span'):
             self._forget_bottom()                        # a remembered height that does not fit this map is not used
             lo, hi = info['span']

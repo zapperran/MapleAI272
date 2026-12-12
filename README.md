@@ -8,17 +8,23 @@ character on the minimap, and plays by pressing keys, following a route of point
 
 ## Screenshots
 
-**View:** the live minimap, the Live panel, the Activity Log and the attack speed presets.
+All of these use the Neon Blue Red theme (Theme menu); there are twelve to choose from.
 
-![View tab](docs/screenshots/view.png)
+**View (Neon Blue Red theme):** the live minimap, the Live panel, the Activity Log and the attack speed presets.
 
-**Edit:** the minimap with its zones, the routine and the recorded positions.
+![View tab, Neon Blue Red theme](docs/screenshots/view.png)
 
-![Edit tab](docs/screenshots/edit.png)
+**Edit (Neon Blue Red theme):** the minimap with its zones, the routine and the recorded positions.
 
-**Settings:** the skills table, controls, item buffs, pets and the Safety card.
+![Edit tab, Neon Blue Red theme](docs/screenshots/edit.png)
 
-![Settings tab](docs/screenshots/settings.png)
+**Settings (Neon Blue Red theme):** the skills table, controls, item buffs, pets and the Safety card.
+
+![Settings tab, Neon Blue Red theme](docs/screenshots/settings.png)
+
+**Profits (Neon Blue Red theme):** the live minimap, the current run with its running average and the Past Runs button.
+
+![Profits tab, Neon Blue Red theme](docs/screenshots/profits.png)
 
 ## What it does
 
@@ -31,7 +37,7 @@ character on the minimap, and plays by pressing keys, following a route of point
   Teleport. Rope Lift is used when a class has it, and flash jump with Up is the fallback.
 - **Handles runes.** It reads the minimap for a rune, and as soon as one shows up it stops all attacking, walks to
   the rune, lines up with it, presses your Interact key and enters the arrows. The arrow solver runs on your own PC
-  from a screenshot. There is no online service, no API key and no `.env` file.
+  from a screenshot. There is no online service and no `.env` file.
 - **Works for many classes.** There is a command book for every class on [Grandis Library](https://www.grandislibrary.com/classes),
   with the damaging active skills of each job, including V and HEXA versions. Open **Settings > Skills** to add or
   remove skills, change their keys, cooldowns and roles, or clear a key you don't use.
@@ -45,7 +51,19 @@ character on the minimap, and plays by pressing keys, following a route of point
   the minimap that was not there when you started (your character was most likely moved to another map), it reacts
   the same way: it stops, can end the game, plays the sound and tells you why. Both have their own setting in
   Settings > Safety.
-- **Plays sounds.** One sound when it starts, another when it stops and another when a rune appears.
+- **Tracks your earnings.** During a run it keeps count of the meso, NX and experience % you gain
+  (read from the game screen) and the runes solved and failed. When you stop, a report window shows what the run
+  earned and the rate per hour, with the profit numbers shaded from bright green to dark red depending on how the run
+  compared with the average of all your earlier runs. Every run of a minute or longer is saved in
+  `.settings/profits.json`, and the **Past Runs** button on the Profits page lists them and can delete the ones you
+  pick or the whole history. The report has a **Don't log this run** button for a run you don't want counted, and
+  if the Inventory window closes mid-run, MapleAI pauses, records nothing and carries on by itself once it's showing
+  again (there is a tick box for this on the Profits page).
+- **Ends a run after a set time.** Tick *Maximum run time* in Settings > Safety and set the minutes: when a run lasts
+  that long it ends by itself, the game is closed and a message tells you why. Each Start begins a new count.
+- **Plays sounds.** One sound when it starts, another when it stops, another when a rune appears and one when the
+  rune cooldown buff shows up. If you start while that cooldown is already running, a short popup says so and the
+  next rune is taken automatically as soon as the cooldown ends.
 
 ## The window
 
@@ -53,8 +71,13 @@ character on the minimap, and plays by pressing keys, following a route of point
   runes solved, the attack speed presets, a *Chain skills while moving* tick box and an activity log.
 - **Edit:** the routine (points and their commands), an editor for the selected point, a larger minimap, the
   current position and a list of recorded positions. Recording a position can add it to the routine for you.
-- **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), the Safety reactions, your in-game key bindings,
+- **Settings:** the controls (Start/stop, Record position, Interact, Compact mode), the Safety reactions and the maximum run time, your in-game key bindings,
   item buffs, pets and the skills table.
+- **Profits:** the live minimap with the same picture as the end-of-run report under it, updating while a run is
+  going, with the average of every earlier run. The **Past Runs** button opens the list of saved runs, where you can
+  delete selected runs or all of them. The numbers shrink to fit when the window is small or in compact mode. When you press Start it jumps to this tab and brings the window in front of
+  everything (without taking the keyboard from the game); when you press Stop it goes back to the tab you were on
+  and the report appears. The window is left out of screen captures while a run is going, so it can sit over the game.
 - **File:** load a command book or a routine. **Update:** keep this folder in sync with your GitHub repo.
 - **Compact mode:** the round button between the menus and the tabs (or its hotkey, F6 by default) shrinks the
   window to just the essentials of each tab and back. The layout follows the window size: drag the edges and it
@@ -66,7 +89,8 @@ character on the minimap, and plays by pressing keys, following a route of point
 
 ## Setting it up
 
-1. Install **Python 3.10** for Windows, then in this folder run `pip install -r requirements.txt`.
+1. Install **Python 3.10** for Windows, then in this folder run `pip install -r requirements.txt`. This includes the
+   offline text reader used for the Profits page (`rapidocr-onnxruntime`).
 2. Run `python setup.py` once. It puts a **MapleAI** shortcut on your desktop that starts MapleAI as administrator.
    Or run `python main.py` yourself from this folder in an administrator terminal.
 3. In MapleStory, make sure the minimap is showing in the top-left of the game and nothing covers it (this includes
@@ -76,7 +100,10 @@ character on the minimap, and plays by pressing keys, following a route of point
 4. Pick your class under **Command Book** in the View tab. Then open **Settings > Skills** and give each skill you
    use the same key it has in the game. Skills with no key are never pressed. Set **Interact** to your NPC/Gather
    key. MapleAI can't press Alt, so use a normal key for it.
-5. Place your points (see below). Press **Start** (or Insert), with the game window in front.
+5. To track earnings, keep the **Inventory** window open in the bottom right of the game, in its usual spot, and leave
+   the experience % showing at the bottom of the screen. With the tick box on (the default), **Start** only works while the Inventory window is
+   showing, and the run pauses if you close it. Anything that can't be read is shown as "-" in the report.
+6. Place your points (see below). Press **Start** (or Insert), with the game window in front.
 
 ## Placing points
 

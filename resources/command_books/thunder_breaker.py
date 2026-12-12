@@ -15,7 +15,7 @@ import threading
 from src.routine.components import Command
 from src.common.vkeys import press, key_down, key_up
 
-BUILD = 'chain-v20 (cooldown skills are cast by the chain itself), charges chained, faster'
+BUILD = 'chain-v23 (distance-scaled taps, no drop after a climb)'
 print(f'[thunder_breaker] build loaded: {BUILD}')
 
 
@@ -271,6 +271,8 @@ def _chain(names):
 FLASH_GAP = (0.06, 0.11)      # pause between the two jump presses (min, max)
 FLASH_CHANCE = 0.4            # how often a travel step adds a flash jump (no rune)
 FLASH_MIN_DIST = 0.10         # only flash jump when the target is at least this far away (minimap fraction)
+RUNE_TAP_DIST = 0.11          # with a rune up, closer than this the character stops running and finishes with taps
+RUNE_WALK_DIST = 0.16         # with a rune up, closer than this to it the character only walks (no flash jumps)
 FLASH_UP_WAIT = (0.5, 0.9)    # how long to wait for a flash jump upwards to finish
 
 
@@ -648,7 +650,7 @@ def _settle(min_wait=0.1, max_wait=1.0, eps=0.007, stable=2):
     prev = config.player_pos
     calm = 0
     while config.enabled and time.time() - t0 < max_wait:
-        time.sleep(0.05)
+        time.sleep(0.03)
         cur = config.player_pos
         if abs(cur[0] - prev[0]) <= eps and abs(cur[1] - prev[1]) <= eps:
             calm += 1
@@ -809,9 +811,16 @@ def step(direction, target):
             time.sleep(0.15)
         return
     _face(direction)
-    far = abs(target[0] - config.player_pos[0]) >= FLASH_MIN_DIST
+    gap = abs(target[0] - config.player_pos[0])
+    if _precise() and gap < RUNE_TAP_DIST:
+        # Close to the rune: let go of the key now (the character slides a bit) and finish with short taps
+        # whose length follows the distance left, so it does not run past the rune.
+        key_up(direction)
+        _nudge_x(target[0], tol=0.012, max_taps=8)
+        return
+    far = gap >= (RUNE_WALK_DIST if _precise() else FLASH_MIN_DIST)
     # Far from the target, a flash jump first covers more ground (always while rushing to a rune; near the
-    # rune the bot slows down and lines up, so no flash jumps there)
+    # rune the bot slows down and walks, so no flash jumps there)
     if far and (_precise() or random.random() < FLASH_CHANCE):
         _flash_jump()
     if _precise() or not CHAIN_WHILE_MOVING:
@@ -869,14 +878,33 @@ def skill_rotation_main_attack(main_key, duration):
 # Adjust (the bot's fine alignment, used for runes) works in small taps and re-measures after each one,
 # because the character keeps sliding a little after a key is released.
 ADJUST_X_TOL = 0.009          # about 1.5 minimap pixels
+ADJUST_UP_Y = 0.06           # the rune this much higher than the character: go up
+ADJUST_DROP_Y = 0.09         # the character this much higher than the rune: drop down
 ADJUST_Y_TOL = 0.05           # one minimap pixel in y is ~0.014: only change level when clearly on another one
 _walk_speed = [0.45]          # minimap fraction per second of key hold; learned while running
+ASCENT_GRACE = 4.0            # seconds after going up during which the character is never sent back down
+_last_ascent = [0.0]
 
 
-def _nudge_x(target_x, tol=ADJUST_X_TOL, max_taps=8):
+def _need_level_change(d_y):
+    """d_y = rune y minus player y (negative: the rune is higher). The dot and the rune marker never sit on
+    exactly the same pixel row, so there is a dead band: rising needs the rune clearly above, dropping
+    needs the character clearly above it (and more so right after going up, so it never undoes a climb)."""
+    if d_y < -ADJUST_UP_Y:
+        return True
+    drop = ADJUST_DROP_Y + (0.06 if time.time() - _last_ascent[0] < ASCENT_GRACE else 0.0)
+    return d_y > drop
+
+
+def _nudge_x(target_x, tol=ADJUST_X_TOL, max_taps=14):
     """Moves to within TOL of TARGET_X with short taps, learning how far one second of walking goes."""
     with _NoAttack():
         _nudge_x_inner(target_x, tol, max_taps)
+
+
+NUDGE_MIN_HOLD = 0.025        # the shortest tap: almost an instant press when the character is nearly there
+NUDGE_MAX_HOLD = 0.22         # the longest single press while aligning (the character slides on after it)
+_walk_gain = [0.7]            # how much of the remaining distance one press covers; learned (lower after overshooting)
 
 
 def _nudge_x_inner(target_x, tol, max_taps):
@@ -891,20 +919,28 @@ def _nudge_x_inner(target_x, tol, max_taps):
             return
         sign = 1 if dx > 0 else -1
         d = 'right' if sign > 0 else 'left'
-        hold = max(0.03, 0.8 * abs(dx) / _walk_speed[0]) * (1.7 ** fails)   # longer if the last tap did nothing
+        # The press is as long as the distance left: far away = a real step, nearly there = an instant tap.
+        hold = max(NUDGE_MIN_HOLD, _walk_gain[0] * abs(dx) / _walk_speed[0])
+        hold = min(NUDGE_MAX_HOLD, hold) * (1.7 ** fails)       # longer if the last tap did nothing
         hold = min(0.35, hold)
         key_down(d)
         time.sleep(hold)
         key_up(d)
-        _settle(0.12, 0.6, eps=0.003, stable=2)
+        _settle(0.03, 0.3, eps=0.002, stable=3)          # short: the position is checked again right after every tap
         moved = (config.player_pos[0] - before) * sign
-        if moved > 0.004:
+        left = (target_x - config.player_pos[0]) * sign  # still to go (negative = went past it)
+        if moved > 0.002:
             fails = 0
-            _walk_speed[0] = min(2.0, max(0.1, 0.5 * _walk_speed[0] + 0.5 * moved / hold))
+            if hold >= 0.06:
+                _walk_speed[0] = min(2.0, max(0.1, 0.5 * _walk_speed[0] + 0.5 * moved / hold))
+            if left < -tol:
+                _walk_gain[0] = max(0.3, _walk_gain[0] * 0.65)   # went past the target: press less next time
+            elif left > tol and moved < 0.8 * abs(dx):
+                _walk_gain[0] = min(1.0, _walk_gain[0] * 1.1)    # fell short: press a bit more
         else:
             fails += 1
-            if fails >= 2:
-                # Two taps and not a pixel of movement: hanging on a rope or ladder. Jump off, then go on.
+            if fails >= 3 and abs(dx) > 0.03:     # (a tiny tap that moves nothing near the target is no sign of a rope)
+                # Three taps and not a pixel of movement: hanging on a rope or ladder. Jump off, then go on.
                 print('[thunder_breaker] stuck while aligning - jumping off')
                 _jump_off(target_x)
                 fails = 0
@@ -912,7 +948,7 @@ def _nudge_x_inner(target_x, tol, max_taps):
                 if jumps >= 2:
                     return
         if DEBUG:
-            print(f'[thunder_breaker] nudge {d:5} hold={hold:.2f}s x {before:.3f} -> {config.player_pos[0]:.3f} '
+            print(f'[thunder_breaker] nudge {d:5} hold={hold:.3f}s x {before:.3f} -> {config.player_pos[0]:.3f} '
                   f'(target {target_x:.3f})')
 
 
@@ -944,12 +980,14 @@ class Adjust(Command):
         while config.enabled and counter > 0:
             d_x = self.target[0] - config.player_pos[0]
             d_y = self.target[1] - config.player_pos[1]
-            if abs(d_x) <= ADJUST_X_TOL and abs(d_y) <= y_tol:
+            if abs(d_x) <= ADJUST_X_TOL and not _need_level_change(d_y):
                 break
-            if toggle:
-                if abs(d_x) > ADJUST_X_TOL:
-                    _nudge_x(self.target[0])
-            elif abs(d_y) > y_tol:
+            need_x = abs(d_x) > ADJUST_X_TOL
+            need_y = _need_level_change(d_y)
+            if need_x and not need_y:
+                _nudge_x(self.target[0])            # same level as the rune: only ever walk, nothing else
+            # (on another level the height comes first: no left/right nudging while above or below the rune)
+            elif need_y:
                 _line_up_for_vertical(self.target)
                 if d_y < 0:
                     y_before = config.player_pos[1]
@@ -959,7 +997,12 @@ class Adjust(Command):
                         _flash_jump(up=True)          # backup for the rope
                         _settle(0.4, FLASH_UP_WAIT[1])
                     _note_level(self.target, 'up')
+                    _last_ascent[0] = time.time()
                 else:
+                    _settle(0.1, 0.4)                 # look again before dropping: the height may have settled
+                    if not _need_level_change(self.target[1] - config.player_pos[1]):
+                        counter -= 1
+                        continue
                     key_down('down')
                     time.sleep(0.05)
                     press(Key.JUMP, 3, down_time=0.1)

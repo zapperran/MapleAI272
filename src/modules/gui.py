@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 from src.common import config, settings, session, prefs
-from src.gui import Menu, View, Edit, Settings, theme
+from src.gui import Menu, View, Edit, Settings, Profits, theme
 
 
 class GUI:
@@ -22,6 +22,7 @@ class GUI:
         self.root.title('MapleAI')
         icon = tk.PhotoImage(file='assets/icon.png')
         self.root.iconphoto(False, icon)
+        self._icon = icon                      # kept so the report window can show it too
         # Never taller or wider than the screen, but never below what the layout needs.
         width = min(GUI.SIZE[0], self.root.winfo_screenwidth() - 20)
         height = min(GUI.SIZE[1], self.root.winfo_screenheight() - 80)
@@ -30,6 +31,8 @@ class GUI:
         self._compact_request = False
         self._notices = []                     # (title, text) pairs waiting to be shown
         self._toasts = []                      # (title, text, seconds) small popups that close by themselves
+        self._calls = []                       # (function, args) other threads want run on this thread
+        self._tab_before_run = None            # the page that was showing when the run started
         self._sync_job = None
         self._full_size = (width, height)      # the size to come back to when the Compact button is pressed again
         self._full_min = (width, height)       # at least this big (or maximized): the full layout, otherwise compact
@@ -56,6 +59,7 @@ class GUI:
         self.view = View(self.navigation)
         self.edit = Edit(self.navigation)
         self.settings = Settings(self.navigation)
+        self.profits = Profits(self.navigation)
 
         self.tabs.build()
         self.root.minsize(*self._compact_min())
@@ -126,7 +130,103 @@ class GUI:
             widget.bind('<Button-1>', close)
         tick()
 
+    # ---- a run starting and ending (called through post() from the tracker) ----
+
+    def session_started(self):
+        """Start was pressed: show the Profits page and bring this window in front of everything, without taking the
+        keyboard from the game."""
+        root = self.root
+        try:
+            self._tab_before_run = self.navigation.select()
+            self.navigation.select(self.profits)
+            if root.state() == 'iconic':
+                root.deiconify()
+            root.attributes('-topmost', True)
+            root.lift()
+        except Exception as e:
+            print(f'[!] Could not bring the window forward: {e}')
+
+    def session_ended(self, data):
+        """Stop was pressed: go back to the page that was showing, stop staying on top and show the report."""
+        root = self.root
+        try:
+            if self._tab_before_run:
+                self.navigation.select(self._tab_before_run)
+            root.attributes('-topmost', False)
+        except Exception as e:
+            print(f'[!] Could not go back to the earlier page: {e}')
+        self._tab_before_run = None
+        if data is not None:
+            self.show_report(data)
+
+    def show_report(self, data):
+        """The finished run as its own window (frozen, unlike the Profits page). Close it whenever you like."""
+        from src.gui.profits.table import ProfitTable
+        win = tk.Toplevel(self.root)
+        win.title('MapleAI Run Report')
+        win.configure(bg=theme.BG)
+        try:
+            win.iconphoto(False, self._icon)
+        except Exception:
+            pass
+        table = ProfitTable(win, title='Run Report')
+        table.pack(fill=tk.BOTH, expand=True, padx=18, pady=(18, 8))
+        table.render(data)
+        bar = tk.Frame(win, bg=theme.BG)
+        bar.pack(fill=tk.X, padx=18, pady=(0, 16))
+        theme.CrystalButton(bar, 'Close', command=win.destroy, kind='primary', width=120).pack(side=tk.RIGHT)
+        entry = data.get('entry') if isinstance(data, dict) else None
+        if entry is not None:                    # runs shorter than a minute are never saved, so there is nothing to choose
+            self._log_choice(bar, entry)
+        win.update_idletasks()
+        w, h = max(win.winfo_reqwidth(), 820), win.winfo_reqheight()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        y = self.root.winfo_rooty() + 60
+        win.geometry(f'{w}x{h}+{x}+{y}')
+        win.attributes('-topmost', True)
+        win.after(600, lambda: win.attributes('-topmost', False))
+        self._reports = [w for w in getattr(self, '_reports', []) if w.winfo_exists()] + [win]
+        self._guard_capture()
+
+    def _log_choice(self, bar, entry):
+        """The report's Log / Don't log button: a run is saved when it ends, this takes it back out (or puts it back)."""
+        from src.common import profits
+        holder = tk.Frame(bar, bg=theme.BG)
+        holder.pack(side=tk.LEFT)
+        state = {'button': None}
+
+        status = tk.Label(holder, bg=theme.BG, fg=theme.MUTED, font=theme.bold_font(10))
+        status.pack(side=tk.LEFT, padx=(0, 12))
+
+        def draw():
+            logged = profits.has_run(entry)
+            status.configure(text='Saved to your run history' if logged else 'Not saved to your run history',
+                             fg=theme.TEXT if logged else theme.MUTED)
+            if state['button'] is not None:
+                state['button'].destroy()
+            label = "Don't log this run" if logged else 'Log this run'
+            state['button'] = theme.CrystalButton(holder, label, command=press, kind='soft', width=170)
+            state['button'].pack(side=tk.LEFT)
+
+        def press():
+            tracker = getattr(config, 'tracker', None)
+            if tracker is not None:
+                tracker.set_logged(entry, not profits.has_run(entry))
+            draw()
+
+        draw()
+
+    def post(self, function, *args):
+        """Called from other threads: runs FUNCTION(*ARGS) on the window's own thread a moment later."""
+        self._calls.append((function, args))
+
     def _poll_requests(self):
+        while self._calls:
+            function, args = self._calls.pop(0)
+            try:
+                function(*args)
+            except Exception as e:
+                print(f'[!] Window: {e}')
         while self._toasts:
             title, text, seconds = self._toasts.pop(0)
             try:
@@ -197,7 +297,7 @@ class GUI:
 
     def _apply_layout(self, on):
         self._compact = on
-        for page in (self.view, self.edit, self.settings):
+        for page in (self.view, self.edit, self.settings, self.profits):
             try:
                 page.set_compact(on)
             except Exception as e:
@@ -214,7 +314,7 @@ class GUI:
             if isinstance(w, theme.Card):
                 w.flush()
             stack.extend(w.winfo_children())
-        for page in (self.view, self.edit):
+        for page in (self.view, self.edit, self.profits):
             try:
                 if page.winfo_ismapped():
                     page.minimap.display_minimap()
@@ -334,12 +434,17 @@ class GUI:
         if os.name != 'nt':
             return
         rect = getattr(getattr(config, 'capture', None), 'search_rect', None)
-        if rect is None:
-            return
         root = self.root
-        left, top = root.winfo_rootx() - 12, root.winfo_rooty() - 40
-        right, bottom = left + root.winfo_width() + 24, top + root.winfo_height() + 52
-        overlap = left < rect[2] and right > rect[0] and top < rect[3] and bottom > rect[1]
+        self._guard_reports(rect)
+        if config.enabled:
+            overlap = True              # during a run this window can sit over the game (it is brought to the front),
+                                        # so it is left out of screen captures: the numbers under it can still be read
+        elif rect is None:
+            return
+        else:
+            left, top = root.winfo_rootx() - 12, root.winfo_rooty() - 40
+            right, bottom = left + root.winfo_width() + 24, top + root.winfo_height() + 52
+            overlap = left < rect[2] and right > rect[0] and top < rect[3] and bottom > rect[1]
         if overlap == getattr(self, '_hidden_from_capture', None):
             return
         try:
@@ -349,6 +454,34 @@ class GUI:
             self._hidden_from_capture = overlap
         except Exception:
             self._hidden_from_capture = overlap
+
+    def _guard_reports(self, rect):
+        """The Run Report window opens near the top-left of the game, right where the minimap is read from. Like the
+        main window it is left out of screen captures while it overlaps that area (or while a run is going), so it
+        can never be read in place of the minimap."""
+        import ctypes
+        alive = []
+        for win in getattr(self, '_reports', []):
+            try:
+                if not win.winfo_exists():
+                    continue
+                alive.append(win)
+                if config.enabled:
+                    overlap = True
+                elif rect is None:
+                    overlap = False
+                else:
+                    left, top = win.winfo_rootx() - 12, win.winfo_rooty() - 40
+                    right, bottom = left + win.winfo_width() + 24, top + win.winfo_height() + 52
+                    overlap = left < rect[2] and right > rect[0] and top < rect[3] and bottom > rect[1]
+                if overlap == getattr(win, '_hidden_from_capture', None):
+                    continue
+                hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+                ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11 if overlap else 0)
+                win._hidden_from_capture = overlap
+            except Exception:
+                pass
+        self._reports = alive
 
     def _tick_minimap(self):
         """Draws the minimap on the window's own thread (Tk is not meant to be driven from another one).
@@ -362,8 +495,9 @@ class GUI:
             except Exception:
                 pass
         try:
-            if self.view.minimap.canvas.winfo_ismapped():
-                self.view.minimap.display_minimap()
+            for page in (self.view, self.profits):          # the minimap is drawn on whichever of these is showing
+                if page.minimap.canvas.winfo_ismapped():
+                    page.minimap.display_minimap()
         except Exception:
             pass
         wait = int(1000 / GUI.DISPLAY_FRAME_RATE - (time.perf_counter() - started) * 1000)

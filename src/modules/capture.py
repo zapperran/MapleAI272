@@ -175,6 +175,7 @@ def _minimap_bounds(frame):
 
 # How far the corner scores may drop from what they were when the minimap was found, before it counts as
 # "the minimap changed" (a different map has a different minimap size), and how often that is checked.
+MM_SIZE_JITTER = 6                # px: a re-measured minimap this close in size is the same map
 MM_CHECK_EVERY = 1.0
 MM_CHECK_DROP = 0.07
 MM_CHECK_FLOOR = 0.5
@@ -449,10 +450,18 @@ class Capture:
 
             size = (mm_br[0] - mm_tl[0], mm_br[1] - mm_tl[1])
             map_changed = False
-            if getattr(self, '_mm_size', None) != size:
-                if getattr(self, '_mm_size', None) is not None or getattr(self, '_had_minimap', False):
-                    print(f'\n[~] Minimap found again: {size[0]}x{size[1]} px (the map changed it)')
-                    map_changed = True
+            old_size = getattr(self, '_mm_size', None)
+            if old_size != size:
+                if old_size is not None or getattr(self, '_had_minimap', False):
+                    # A different map has a clearly different minimap. A few pixels either way is only the corners
+                    # being found a little differently (a tooltip, the cursor, a glow): the same map, so the points
+                    # placed for it must stay.
+                    if old_size is not None and abs(size[0] - old_size[0]) <= MM_SIZE_JITTER \
+                            and abs(size[1] - old_size[1]) <= MM_SIZE_JITTER:
+                        print(f'\n[~] Minimap measured again: {size[0]}x{size[1]} px (the same map, your points stay)')
+                    else:
+                        print(f'\n[~] Minimap found again: {size[0]}x{size[1]} px (the map changed it)')
+                        map_changed = True
                 else:
                     print(f'\n[~] Minimap found: {size[0]}x{size[1]} px')
                 self._mm_size = size
@@ -483,6 +492,7 @@ class Capture:
             next_check, check_fails = time.time() + MM_CHECK_EVERY, 0
             with mss.mss() as self.sct:
                 next_full = 0.0
+                cd_was = None      # was the rune cooldown showing at the last look? (None: not looked yet)
                 while True:
                     if not self.calibrated:
                         break
@@ -497,6 +507,16 @@ class Capture:
                         next_full = now + (FULL_FRAME_EVERY if running else FULL_FRAME_EVERY_IDLE)
                         try:
                             config.rune_cooldown.update(self.frame, min_interval=0.4)     # is the rune cooldown icon showing?
+                            now_cd = bool(config.rune_cooldown.active)
+                            if now_cd and cd_was is False and running \
+                                    and time.time() - getattr(config, 'cooldown_sound_at', 0) > 4:
+                                # The cooldown buff just appeared (a rune was taken, by us or any other way):
+                                # same sound as the start notice, whatever caused it.
+                                from src.common import sounds
+                                config.cooldown_sound_at = time.time()
+                                sounds.play('rune_cooldown', volume=0.8)
+                                print('[~] Rune cooldown started.')
+                            cd_was = now_cd
                         except Exception:
                             pass
                         if baseline and now >= next_check:

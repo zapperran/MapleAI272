@@ -221,6 +221,10 @@ def _platforms(img):
 # centre then lands in empty air: points "float" above platforms or sit between two of them. So for the live
 # minimap the platforms are found by their TOP SURFACE: a lit row of pixels right under dark ones. The point is
 # put on the surface itself (the player's marker sits a few pixels above it) and nowhere else.
+BOTTOM_BELOW_PX = 14          # the dot may be this many minimap px below the lowest surface line and still be on the ground
+BOTTOM_NARROW_PX = 10         # within this far above the ground line the dot's own height is used for the ground zones
+BOTTOM_WIDE_PX = 30           # ...and within this far (or this fraction of the minimap's height, if more) the character
+BOTTOM_WIDE_FRAC = 0.30       # still counts as being on the bottom level, with the detected ground height used
 SURFACE_STAND = 4.0         # live-minimap px from the surface up to the marker's centre when standing on it
 
 
@@ -447,13 +451,21 @@ def _live_surface_waypoints(img, player_y):
     lowest = max(surf, key=lambda p: p['top'])           # the ground: the lowest surface on the minimap
     if lowest['top'] < ah * 0.62 or lowest['x1'] - lowest['x0'] < aw * 0.2:
         return None                          # no believable ground found: let the older method place the points
-    if player_y is not None and player_y * ah > lowest['top'] + 6:
-        return None                          # the character stands below the lowest surface found: the real ground was missed
-    info = {'anchored': False, 'span': (scale_y(lowest['top'] - SURFACE_STAND - 4), scale_y(lowest['top'] + 4))}
-    if player_y is not None and info['span'][0] - 0.01 <= player_y <= info['span'][1]:
-        bottom_y, info['anchored'] = player_y, True
-    else:
-        bottom_y = scale_y(lowest['top'] - SURFACE_STAND)
+    if player_y is not None and player_y * ah > lowest['top'] + BOTTOM_BELOW_PX:
+        return None                          # the character stands well below the lowest surface found: the real ground was missed
+    stand = lowest['top'] - SURFACE_STAND
+    # "On the bottom level" is generous: the yellow dot can sit a few pixels above or below the ground line the
+    # picture shows (uneven ground, a ledge on it). Inside the narrow band the dot's own height is used for the
+    # ground zones; higher up, but still in the lower part of the map, the detected ground height is used and
+    # nothing is said. Only a character clearly up on another platform gets the warning.
+    info = {'anchored': False, 'near': False,
+            'span': (scale_y(stand - max(BOTTOM_WIDE_PX, BOTTOM_WIDE_FRAC * ah)), scale_y(lowest['top'] + BOTTOM_BELOW_PX))}
+    bottom_y = scale_y(stand)
+    if player_y is not None:
+        if scale_y(stand - BOTTOM_NARROW_PX) <= player_y <= info['span'][1]:
+            bottom_y, info['anchored'] = player_y, True
+        elif info['span'][0] <= player_y <= info['span'][1]:
+            info['near'] = True
     out = []
     for i, x in _pick_zones(surf, lowest, _zone_budget(aw, ah)):
         p = surf[i]
@@ -483,7 +495,7 @@ def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
         if found is not None:
             return found
     plats = _platforms(img)
-    info = {'anchored': False, 'span': None}
+    info = {'anchored': False, 'near': False, 'span': None}
     if not plats:
         return [], info
     ah, aw = img.shape[:2]
@@ -500,10 +512,13 @@ def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
     low_bottom = scale_y(lowest['y'] + lowest['height'])
     info['span'] = (low_top, low_bottom)
 
-    if player_y is not None and low_top - 0.01 <= player_y <= low_bottom:
+    wide = max(BOTTOM_WIDE_PX, BOTTOM_WIDE_FRAC * live_h) / live_h
+    if player_y is not None and low_top - 0.01 <= player_y <= low_bottom + BOTTOM_BELOW_PX / live_h:
         bottom_y, info['anchored'] = player_y, True
     else:
         bottom_y = scale_y(lowest['cy'] - 10)
+        if player_y is not None and low_top - wide <= player_y <= low_bottom + BOTTOM_BELOW_PX / live_h:
+            info['near'] = True
 
     out = []
     for p in plats:

@@ -23,8 +23,8 @@ ICON_FILE = os.path.join('assets', 'rune_cooldown_icon.png')
 ICON_DIR = os.path.join('assets', 'rune_cooldown')
 ICON_THRESHOLD = 0.62           # block match score (the right spot scores 0.85-0.95 at any fill level, anything else under ~0.4)
 BLOCKS = 3                      # the icon is matched in a 3 x 3 grid of small pieces ...
-BLOCKS_KEEP = 5                 # ... and the best 5 of the 8 usable ones must agree, so the grey timer sweep over part of it does not matter
-ICON_LOST_AFTER = 1.2           # seconds without the icon before the cooldown counts as over (the rune is then taken at once)
+BLOCKS_KEEP = 4                 # ... and the best 4 of the 6 usable ones must agree, so the grey timer sweep over part of it does not matter
+ICON_LOST_AFTER = 3.0           # seconds without the icon before the cooldown counts as over (a changing countdown number can hide it briefly)
 TEXT_MIN_PIXELS = 250           # green pixels that make up the cooldown message
 TEXT_MIN_WIDTH = 120
 TEXT_HOLD_FIRST = 8.0           # seconds to assume a cooldown after the text, while waiting for the icon to show
@@ -45,8 +45,8 @@ def _load_icons():
         pieces = []
         for i in range(BLOCKS):
             for j in range(BLOCKS):
-                if i == BLOCKS - 1 and j == 0:         # the bottom-left piece holds the countdown number, which changes
-                    continue
+                if i == BLOCKS - 1:                    # the bottom row holds the countdown number: one white digit, later
+                    continue                           # two yellow ones that stretch across it, so it is never matched
                 pieces.append((img[ys[i]:ys[i + 1], xs[j]:xs[j + 1]], ys[i], xs[j]))
         icons.append(((h, w), pieces))
     return icons

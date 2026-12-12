@@ -68,6 +68,7 @@ def main():
     from src.modules.notifier import Notifier
     from src.modules.listener import Listener
     from src.modules.safety import Safety
+    from src.modules.tracker import Tracker
     from src.modules.gui import GUI
 
     bot = Bot()
@@ -75,6 +76,7 @@ def main():
     notifier = Notifier()
     listener = Listener()
     safety = Safety()
+    tracker = Tracker()
 
     bot.start()
     while not bot.ready:
@@ -93,6 +95,10 @@ def main():
 
     safety.start()
     while not safety.ready:
+        time.sleep(0.01)
+
+    tracker.start()
+    while not tracker.ready:
         time.sleep(0.01)
 
     print('\n[~] Successfully initialized MapleAI')

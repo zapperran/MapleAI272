@@ -23,6 +23,9 @@ RUNE_BUFF_TEMPLATE = cv2.imread('assets/rune_buff_template.jpg', 0)
 # along the platform by these amounts (in minimap fractions) and tries again, nearest offsets first.
 RUNE_SWEEP = (0.0, 0.012, -0.012, 0.024, -0.024, 0.038, -0.038)
 RUNE_RETRY_WAIT = 3.0            # seconds the game makes you wait after a wrong rune answer
+RUNE_ARROW_WAIT = 3.5            # seconds to wait, after pressing Interact, for the four arrows to show up
+RUNE_ARROW_SETTLE = 0.45         # the same four arrows must be seen for this long before they are entered
+RUNE_ARROW_GAP = 0.12            # seconds between the arrow keys, so the game never drops one
 
 # Folder for saving frames when rune detection fails (project root)
 FAILED_DETECTIONS_FOLDER = "failed_detections"
@@ -170,9 +173,9 @@ class Bot(Configurable):
         consecutive checks. Handles rope stuck via jump+left.
         """
         rune_align_tol = 0.015      # was 0.04: the rune has to be right under the character
-        max_align_attempts = 20
+        max_align_attempts = 80     # checks are quick now (about every 0.1 s), so there are more of them
         align_verify_need = 3
-        align_verify_sleep = 0.4
+        align_verify_sleep = 0.06   # looks again about 16 times a second (the position updates about 40 times)
         move = self.command_book['move']
         adjust = self.command_book['adjust']
         move(*self.rune_pos).execute()
@@ -180,7 +183,7 @@ class Bot(Configurable):
         align_attempt = 0
         consecutive_in_tol = 0
         stuck_pos_eps = 0.004
-        stuck_same_need = 5
+        stuck_same_need = 24        # about 2 seconds without any movement
         prev_align_pos = None
         stuck_same_count = 0
         while align_attempt < max_align_attempts:
@@ -188,11 +191,14 @@ class Bot(Configurable):
                 return      # Stopped with the Start/stop key: do not keep adjusting
             px, py = config.player_pos
             rx, ry = self.rune_pos
-            in_tol = abs(px - rx) <= rune_align_tol and abs(py - ry) <= rune_align_tol
-            print(
-                f"[rune align] attempt {align_attempt + 1}/{max_align_attempts} "
-                f"player=({px:.4f},{py:.4f}) rune=({rx:.4f},{ry:.4f})"
-            )
+            # Height has a dead band (the dot and the rune marker never sit on exactly the same row): the same
+            # one the command book uses, so a character standing on the right platform is never sent up or down.
+            in_tol = abs(px - rx) <= rune_align_tol and -0.06 <= (ry - py) <= 0.09
+            if align_attempt % 8 == 0 or in_tol:
+                print(
+                    f"[rune align] attempt {align_attempt + 1}/{max_align_attempts} "
+                    f"player=({px:.4f},{py:.4f}) rune=({rx:.4f},{ry:.4f})"
+                )
             if not in_tol:
                 if prev_align_pos is not None:
                     if (abs(px - prev_align_pos[0]) <= stuck_pos_eps
@@ -331,7 +337,7 @@ class Bot(Configurable):
                 self.rune_active = False
                 config.attack_paused = False
                 return
-            solution = self.rune_solver.solve(rune_frame)
+            solution, rune_frame = self._wait_for_arrows(rune_frame)
 
             print(f"Solution {i}: {solution}")
             if solution and len(solution) == 4:
@@ -339,6 +345,7 @@ class Bot(Configurable):
                 print(f'Solution found (rune offset {off:+.3f}), entering result')
                 for arrow in solution:
                     press(arrow, 1, down_time=0.1)
+                    time.sleep(RUNE_ARROW_GAP)
                 time.sleep(3)
                 for _ in range(3):
                     time.sleep(0.3)
@@ -379,6 +386,31 @@ class Bot(Configurable):
         if attempts > 20:
             os.system('taskkill /f /im "MapleStory.exe"')
             os.system(f'taskkill /f /pid {os.getpid()}')
+
+    def _wait_for_arrows(self, frame):
+        """After Interact the arrows take a moment to appear (and pulse while they do). Looks at the screen every
+        0.1 s for up to RUNE_ARROW_WAIT seconds and only returns an answer once the same four arrows have been seen
+        for RUNE_ARROW_SETTLE seconds, so a half-drawn or wrongly read picture is never typed in.
+        Returns (arrows or None, the last frame looked at)."""
+        deadline = time.time() + RUNE_ARROW_WAIT
+        seen, first_seen, said = None, 0.0, 0
+        while config.enabled and time.time() < deadline:
+            solution = self.rune_solver.solve(frame)
+            now = time.time()
+            if solution and len(solution) == 4:
+                if solution == seen:
+                    if now - first_seen >= RUNE_ARROW_SETTLE:
+                        return solution, frame
+                else:
+                    seen, first_seen = solution, now
+                    if said < 3:
+                        said += 1
+                        print(f'[rune] arrows on screen: {", ".join(solution)} (checking they stay the same)')
+            else:
+                seen = None
+            time.sleep(0.1)
+            frame = config.capture.frame
+        return None, frame
 
     def _wait_for_rune_retry(self):
         """After a wrong answer the game blocks the rune for RUNE_RETRY_WAIT seconds; wait that out first."""

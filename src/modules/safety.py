@@ -51,6 +51,8 @@ class SafetySettings(Configurable):
         'Death': 'Close the game',
         'Moved': 'Close the game',
         'Game name': 'Swordie Plus',        # the game's program or window name, used to close it
+        'Limit run': False,                 # end the run (and close the game) after a maximum time
+        'Limit minutes': 120,
     }
 
     def get(self, key):
@@ -64,6 +66,15 @@ class SafetySettings(Configurable):
     def set(self, key, value):
         if key in self.DEFAULT_CONFIG:
             self.config[key] = value
+
+    def limit_minutes(self):
+        """The maximum run time in minutes, or None while the limit is off."""
+        if not self.config.get('Limit run', False):
+            return None
+        try:
+            return max(1, min(1440, int(float(self.config.get('Limit minutes', 120)))))
+        except (TypeError, ValueError):
+            return 120
 
 
 def rank(reaction):
@@ -206,6 +217,29 @@ class Safety:
                 for k in ('npc_start', 'npc_base', 'npc_since'):
                     ev.pop(k, None)
         self._watch_events(now, minimap_ok)               # the revive window is read from the whole screen: always
+        self._watch_limit(now)
+
+    def _watch_limit(self, now):
+        """The maximum run time: when the run has been going this long it ends and the game is closed."""
+        lim = self.__dict__.setdefault('_limit', {'last': None, 'ran': 0.0, 'fired': False, 'told': None})
+        if not config.enabled:
+            lim.update({'last': None, 'ran': 0.0, 'fired': False, 'told': None})      # a new run starts from zero
+            return
+        if lim['last'] is not None:
+            lim['ran'] += min(now - lim['last'], 2.0)       # counted while running (a stalled loop does not add a lot)
+        lim['last'] = now
+        minutes = self.settings.limit_minutes()
+        if minutes is None or lim['fired']:
+            return
+        if lim['told'] != minutes:
+            lim['told'] = minutes
+            print(f'[~] Run time limit: this run ends after {minutes} minutes and the game is closed.')
+        if lim['ran'] >= minutes * 60:
+            lim['fired'] = True
+            self._act('Close the game', f'the run reached its time limit of {minutes} minutes',
+                      f'This run reached the maximum run time you set ({minutes} minutes).',
+                      because='The run time limit is on.',
+                      next_time='Start the game again whenever you are ready.')
 
     def _watch_events(self, now, minimap_ok=True):
         """The revive window, and NPC markers that were not on the map when MapleAI started."""
@@ -295,7 +329,7 @@ class Safety:
         self._act(reaction, f'{who} on the map',
                   f'{who[0].upper() + who[1:]} appeared on the minimap while MapleAI was running.')
 
-    def _act(self, reaction, log, why):
+    def _act(self, reaction, log, why, because=None, next_time=None):
         """Stops MapleAI, and ends the game too when REACTION says so. LOG is the line for the Activity Log and WHY
         the reason shown to the person."""
         from src.modules.listener import Listener
@@ -315,8 +349,9 @@ class Safety:
         if closed:
             sounds.play('game_closed', 0.8)         # assets/alerts/game_closed.wav, along with the message
             text = (f'MapleAI ended the game at {when}.\n\n'
-                    f'Why: {why} Safety is set to close the game for that.\n\n'
-                    'Next time: restart the game and change channel before you start MapleAI again.')
+                    f'Why: {why} {because or "Safety is set to close the game for that."}\n\n'
+                    + (f'Next: {next_time}' if next_time else
+                       'Next time: restart the game and change channel before you start MapleAI again.'))
         else:
             text = (f'MapleAI stopped at {when}, but could not end the game.\n\n'
                     f'Why: {why}\n\n'

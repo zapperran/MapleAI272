@@ -100,6 +100,7 @@ MOVE_MODE = '@@MODE@@'        # 'flash' or 'teleport': which of the two this cla
 FLASH_GAP = (0.06, 0.11)      # pause between the two jump presses (min, max)
 FLASH_CHANCE = 0.4            # how often a travel step adds a flash jump (no rune)
 FLASH_MIN_DIST = 0.10         # only boost when the target is at least this far away (minimap fraction)
+RUNE_WALK_DIST = 0.16         # with a rune up, closer than this to it the character only walks (no boosts)
 FLASH_UP_WAIT = (0.5, 0.9)    # how long to wait for a boost upwards to finish
 TELEPORT_GAP = (0.28, 0.50)   # shortest pause between two teleports (min, max), picked at random each time
 TELEPORT_CHANCE = 0.85        # teleport classes spam it while travelling
@@ -243,7 +244,7 @@ STEP = r'''def step(direction, target):
             time.sleep(0.15)
         return
     _face(direction)
-    far = abs(target[0] - config.player_pos[0]) >= FLASH_MIN_DIST
+    far = abs(target[0] - config.player_pos[0]) >= (RUNE_WALK_DIST if _precise() else FLASH_MIN_DIST)
     # Far from the target, a flash jump / teleport first covers more ground (always while rushing to a rune;
     # near the rune the bot slows down and lines up, so no boosts there)
     if far and (_precise() or random.random() < _boost_chance()):
