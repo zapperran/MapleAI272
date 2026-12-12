@@ -5,6 +5,10 @@ Each kind of dot has its own reaction (see SafetySettings):
 The reactions, mildest first: Ignore, Only warn me, Pause until they leave, Stop MapleAI, Close the game.
 Close the game ends the game's program straight away (the quit window would only get in the way) and then
 tells you why, and suggests restarting and changing channel.
+
+Two more events have a reaction of their own (the same list without the pause):
+    Death = the revive window is showing, Moved = an NPC marker showed up on the minimap that was not there when
+    MapleAI started (the character was most likely moved to another map).
 """
 
 import os
@@ -12,8 +16,10 @@ import time
 import threading
 from src.common import config, sounds
 from src.common.interfaces import Configurable
+from src.modules.deathwatch import ReviveFinder, count_npcs
 
 REACTIONS = ('Ignore', 'Only warn me', 'Pause until they leave', 'Stop MapleAI', 'Close the game')
+EVENT_REACTIONS = ('Ignore', 'Only warn me', 'Stop MapleAI', 'Close the game')     # for Death and Moved
 COLORS = (('Strangers', 'red'), ('Party', 'orange'), ('Guild', 'blue'))      # setting name, dot color
 WHO = {                     # how a dot is described: one, many, dot color
     'Strangers': ('a stranger', 'strangers', 'red'),
@@ -29,6 +35,10 @@ def describe(setting, count):
 CHECK_EVERY = 0.1           # seconds between looks at the minimap
 REACT_AFTER = 0.15          # a dot must be seen on two looks in a row (about 0.2 s): one stray frame does not count
 RESUME_AFTER = 4.0          # seconds with no dots before a paused MapleAI carries on
+DEATH_EVERY = 0.5           # seconds between looks for the revive window
+DEATH_AFTER = 0.5           # the revive window has to stay for this long
+NPC_SETTLE = 3.0            # after Start, the NPC markers already on the map are counted for this long
+NPC_HOLD = 1.0              # a new NPC marker has to stay for this long
 
 
 class SafetySettings(Configurable):
@@ -37,12 +47,16 @@ class SafetySettings(Configurable):
         'Strangers': 'Close the game',
         'Party': 'Close the game',
         'Guild': 'Close the game',
+        'Death': 'Close the game',
+        'Moved': 'Close the game',
         'Game name': 'Swordie Plus',        # the game's program or window name, used to close it
     }
 
     def get(self, key):
         value = self.config.get(key, self.DEFAULT_CONFIG[key])
         if key in ('Strangers', 'Party', 'Guild') and value not in REACTIONS:
+            return self.DEFAULT_CONFIG[key]
+        if key in ('Death', 'Moved') and value not in EVENT_REACTIONS:
             return self.DEFAULT_CONFIG[key]
         return value
 
@@ -139,6 +153,7 @@ class Safety:
         self.ready = False
         self.level = 0              # the strongest reaction already taken for the dots now on the map
         self.paused = False         # MapleAI was paused by this watch and will carry on by itself
+        self.revive = ReviveFinder()
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
 
@@ -175,7 +190,47 @@ class Safety:
                 time.sleep(2)
 
     def step(self, now):
-        """One look at the minimap. Split out of the loop so it can be tested."""
+        """One look at the minimap and the game. Split out of the loop so it can be tested."""
+        self._watch_players(now)
+        self._watch_events(now)
+
+    def _watch_events(self, now):
+        """The revive window, and NPC markers that were not on the map when MapleAI started."""
+        ev = self.__dict__.setdefault('_events', {})
+        if not config.enabled:                              # only while MapleAI is running
+            ev.clear()
+            return
+        capture = getattr(config, 'capture', None)
+        moved, death = self.settings.get('Moved'), self.settings.get('Death')
+        minimap = capture.minimap.get('minimap') if capture is not None and capture.minimap else None
+        if moved != 'Ignore' and minimap is not None and not ev.get('moved_fired'):
+            n = count_npcs(minimap)
+            if ev.get('npc_start') is None:
+                ev['npc_start'], ev['npc_base'] = now, n
+            elif now - ev['npc_start'] < NPC_SETTLE:
+                ev['npc_base'] = max(ev['npc_base'], n)
+            elif n > ev['npc_base']:
+                ev.setdefault('npc_since', now)
+                if now - ev['npc_since'] >= NPC_HOLD:
+                    ev['moved_fired'] = True
+                    self._act(moved, 'an NPC marker showed up on the minimap',
+                              'An NPC appeared on the minimap that was not there when MapleAI started. That usually '
+                              'means your character was moved to another map, for example after dying or being '
+                              'teleported.')
+            else:
+                ev.pop('npc_since', None)
+        if death != 'Ignore' and not ev.get('death_fired') and now - ev.get('death_last', 0) >= DEATH_EVERY:
+            ev['death_last'] = now
+            if self.revive.found(getattr(capture, 'frame', None)):
+                ev.setdefault('death_since', now)
+                if now - ev['death_since'] >= DEATH_AFTER:
+                    ev['death_fired'] = True
+                    self._act(death, 'the revive window is showing, your character died',
+                              'The revive window appeared, which means your character died while MapleAI was running.')
+            else:
+                ev.pop('death_since', None)
+
+    def _watch_players(self, now):
         state = self.__dict__.setdefault('_state', {'seen': None, 'clear': None})
         if not self.settings.get('Enabled'):
             self.level, self.paused = 0, False
@@ -224,26 +279,34 @@ class Safety:
                 Listener.toggle_enabled()
             self.paused = True
             return
+        self._act(reaction, f'{who} on the map',
+                  f'{who[0].upper() + who[1:]} appeared on the minimap while MapleAI was running.')
+
+    def _act(self, reaction, log, why):
+        """Stops MapleAI, and ends the game too when REACTION says so. LOG is the line for the Activity Log and WHY
+        the reason shown to the person."""
+        from src.modules.listener import Listener
+        if reaction == 'Only warn me':
+            print(f'[!] Safety: {log}')
+            return
         self.paused = False
         if config.enabled:
             Listener.toggle_enabled()
         if reaction == 'Stop MapleAI':
-            print(f'[!] Safety: {who} on the map, MapleAI stopped')
+            print(f'[!] Safety: {log}, MapleAI stopped')
             return
         name = self.settings.get('Game name')
-        print(f'[!] Safety: {who} on the map, ending the game')
+        print(f'[!] Safety: {log}, ending the game')
         closed = close_game(name)
         when = time.strftime('%I:%M %p').lstrip('0')
         if closed:
             sounds.play('game_closed', 0.8)         # assets/alerts/game_closed.wav, along with the message
             text = (f'MapleAI ended the game at {when}.\n\n'
-                    f'Why: {who[0].upper() + who[1:]} appeared on the minimap while MapleAI was running, '
-                    f'and Safety is set to close the game for that.\n\n'
-                    'Next time: restart the game and change channel before you start MapleAI again, so you '
-                    'do not land on the same map with them.')
+                    f'Why: {why} Safety is set to close the game for that.\n\n'
+                    'Next time: restart the game and change channel before you start MapleAI again.')
         else:
             text = (f'MapleAI stopped at {when}, but could not end the game.\n\n'
-                    f'Why: {who[0].upper() + who[1:]} appeared on the minimap while MapleAI was running.\n\n'
+                    f'Why: {why}\n\n'
                     f"No game named '{name}' was found, or it would not close. Set the game's name in "
                     'Settings > Safety, or close it yourself. Then restart the game and change channel before '
                     'you start MapleAI again.')

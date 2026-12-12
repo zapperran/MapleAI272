@@ -5,10 +5,11 @@ from tkinter import ttk
 from src.gui import theme
 from src.gui.interfaces import LabelFrame, Frame
 from src.gui.settings.bindings import label
-from src.modules.safety import SafetySettings, REACTIONS, COLORS
+from src.modules.safety import SafetySettings, REACTIONS, EVENT_REACTIONS, COLORS
 from src.common import config
 
 ROWS = (('Strangers', 'Strangers (red)'), ('Party', 'Party (orange)'), ('Guild', 'Guild (blue)'))
+EVENT_ROWS = (('Death', 'Death (revive window)'), ('Moved', 'Moved (new NPC on map)'))
 
 
 class SafetyCard(LabelFrame):
@@ -21,18 +22,22 @@ class SafetyCard(LabelFrame):
                       'Stop MapleAI: stops and stays stopped.\n'
                       'Close the game: stops MapleAI and ends the game straight away, then shows you why and '
                       'suggests restarting and changing channel. Type the game\'s program or window name in '
-                      'Game name.\n\nYellow is you and green is an NPC, so neither counts.')
+                      'Game name.\n\nYellow is you and green is an NPC, so neither counts as a player.\n\n'
+                      'Death: the revive window is showing, so your character died.\n'
+                      'Moved: an NPC marker showed up on the minimap that was not there when MapleAI started, '
+                      'which usually means your character was moved to another map. Both can be Ignore, Only warn '
+                      'me, Stop MapleAI or Close the game.')
         safety = getattr(config, 'safety', None)
         self.settings = safety.settings if safety is not None else SafetySettings('safety')
 
         self.enabled = tk.BooleanVar(value=bool(self.settings.get('Enabled')))
         self.name = tk.StringVar(value=self.settings.get('Game name'))
-        self.vars = {key: tk.StringVar(value=self.settings.get(key)) for key, _ in ROWS}
+        self.vars = {key: tk.StringVar(value=self.settings.get(key)) for key, _ in ROWS + EVENT_ROWS}
 
         body = Frame(self)
         body.pack(fill='both', expand=True)
         body.columnconfigure(1, weight=1)
-        body.rowconfigure((0, 1, 2, 3), weight=1)
+        body.rowconfigure((0, 1, 2, 3, 4, 5), weight=1)
 
         ttk.Checkbutton(body, text='Watch for other players', variable=self.enabled, command=self._save
                         ).grid(row=0, column=0, sticky='w', padx=6)
@@ -49,10 +54,15 @@ class SafetyCard(LabelFrame):
             menu = ttk.OptionMenu(body, self.vars[key], self.vars[key].get(), *REACTIONS,
                                   command=lambda v: self._save())
             menu.grid(row=i, column=1, sticky='e', padx=6)
+        for i, (key, text) in enumerate(EVENT_ROWS, start=len(ROWS) + 1):
+            label(body, text).grid(row=i, column=0, sticky='w', padx=6)
+            menu = ttk.OptionMenu(body, self.vars[key], self.vars[key].get(), *EVENT_REACTIONS,
+                                  command=lambda v: self._save())
+            menu.grid(row=i, column=1, sticky='e', padx=6)
 
     def _save(self):
         self.settings.set('Enabled', self.enabled.get())
         self.settings.set('Game name', self.name.get().strip())
-        for key, _ in ROWS:
+        for key, _ in ROWS + EVENT_ROWS:
             self.settings.set(key, self.vars[key].get())
         self.settings.save_config()

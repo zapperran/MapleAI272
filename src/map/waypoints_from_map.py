@@ -273,6 +273,24 @@ def _follow_surface(diff, h_img, w_img, sign, min_len):
     return out
 
 
+def _line_thickness(gray, y, a, b):
+    """How many rows the bright (or dark) band around row Y is thick, over the columns A..B. A platform is a thin line
+    (1-4 rows); a snowy treetop or a bit of cloud is a thick blob (6 or more)."""
+    rows = range(max(0, y - 6), min(gray.shape[0], y + 10))
+    prof = np.array([gray[r, a:b + 1].mean() for r in rows], np.float32)
+    dev = np.abs(prof - np.median(prof))
+    peak = float(dev.max())
+    if peak < 1:
+        return 99
+    k = int(dev.argmax())
+    lo = hi = k
+    while lo > 0 and dev[lo - 1] >= 0.4 * peak:
+        lo -= 1
+    while hi < len(dev) - 1 and dev[hi + 1] >= 0.4 * peak:
+        hi += 1
+    return hi - lo + 1
+
+
 def _surface_platforms(img, min_width=None):
     """Top surfaces of the platforms in a live minimap image: [{'x0', 'x1', 'top', 'cols'}] in the image's pixels
     ('cols' are the columns where the surface really is, so a gap between two pieces is not stood on).
@@ -309,6 +327,8 @@ def _surface_platforms(img, min_width=None):
                     continue
             elif d.mean() < 34 or (d >= 20).mean() < 0.85:            # a short one has to be very clear
                 continue
+            elif _line_thickness(gray, y, a, b) >= 6:                 # ... and a thin line, not a treetop or a cloud
+                continue
             found.append((y, a, b, sign, False, short))
         for y, a, b, sg in _follow_surface(diff, h_img, w_img, sign, max(33, int(w_img * 0.2))):
             found.append((y, a, b, sg, True, False))
@@ -342,7 +362,7 @@ def _surface_platforms(img, min_width=None):
     out = []
     for r in kept:
         n = r[2] - r[1]
-        beaten = any(s is not r and abs(s[0] - r[0]) <= 2 and overlap(r, s) > 0
+        beaten = any(s is not r and abs(s[0] - r[0]) <= 4 and overlap(r, s) > 0.5
                      and ((s[2] - s[1]) > n or ((s[2] - s[1]) == n and s[0] < r[0])) for s in kept)
         if not beaten:
             y, a, b, sign = r[:4]
@@ -352,21 +372,62 @@ def _surface_platforms(img, min_width=None):
     return sorted(out, key=lambda p: p['top'])
 
 
-SPACING = 26.0                  # live-minimap px between the points on one surface
+# How many zones a map gets at most, by the size of its minimap (width x height in px): small, medium, large.
+MAX_ZONES = ((9000, 12), (16000, 14), (float('inf'), 16))
+ZONE_RADIUS = 11.0              # live-minimap px: the radius of the circle a zone covers
+MIN_GAIN = 6                    # a zone that would add fewer surface columns than this is not worth placing
 
 
-def _spread(p, spacing, at_least=1):
-    """x positions (image px) spread along a platform, each on a column where the surface really is."""
-    width = p['x1'] - p['x0']
-    n = max(at_least, int(round(width / spacing)))
-    cols = np.array(p.get('cols') or list(range(p['x0'], p['x1'] + 1)))
-    out = []
-    for i in range(n):
-        want = p['x0'] + width * (i + 0.5) / n
-        x = int(cols[np.argmin(np.abs(cols - want))])
-        if all(abs(x - o) >= 6 for o in out):
-            out.append(x)
-    return out
+def _zone_budget(w, h):
+    for limit, n in MAX_ZONES:
+        if w * h < limit:
+            return n
+    return MAX_ZONES[-1][1]
+
+
+def _pick_zones(surf, lowest, budget):
+    """Which (surface, column) pairs get a zone, as many as BUDGET allows: three on the ground, then one on every other
+    platform (the widest first, so the short ones are not left out), then each further zone where it covers the most
+    surface that is not covered yet. Between equally good places the one farthest from the other zones wins."""
+    cells = np.array([(x, p['top']) for p in surf for x in p['cols']], np.float32)       # one per surface column
+    cands = [(i, x) for i, p in enumerate(surf) for x in p['cols'][::2]]                   # where a zone could stand
+    if not len(cells) or not cands:
+        return []
+    cx = np.array([x for _, x in cands], np.float32)
+    cy = np.array([surf[i]['top'] for i, _ in cands], np.float32)
+    # a zone covers the surface under it, and what lies at nearly the same height next to it, not the floors above
+    covers = (np.abs(cx[:, None] - cells[None, :, 0]) <= ZONE_RADIUS - 1) & (np.abs(cy[:, None] - cells[None, :, 1]) <= 4)
+    owner = np.array([i for i, _ in cands])
+    left = np.ones(len(cells), bool)
+    chosen = []
+
+    def take(mask, centre=None):
+        gain = (covers & left[None, :]).sum(axis=1) * mask
+        best = gain.max()
+        if best < MIN_GAIN:
+            return False
+        ok = np.flatnonzero(gain >= 0.9 * best)
+        if centre is not None:
+            k = ok[np.abs(cx[ok] - centre).argmin()]
+        elif chosen:
+            far = [min(np.hypot(cx[j] - cands[c][1], cy[j] - surf[cands[c][0]]['top']) for c in chosen) for j in ok]
+            k = ok[int(np.argmax(far))]
+        else:
+            k = ok[0]
+        chosen.append(int(k))
+        left[covers[k]] = False
+        return True
+
+    ground = surf.index(lowest)
+    for _ in range(min(3, budget)):
+        take(owner == ground)
+    for i in sorted((i for i in range(len(surf)) if i != ground), key=lambda i: -(surf[i]['x1'] - surf[i]['x0'])):
+        if len(chosen) >= budget:
+            break
+        take(owner == i, centre=(surf[i]['x0'] + surf[i]['x1']) / 2)
+    while len(chosen) < budget and take(np.ones(len(cands))):
+        pass
+    return [cands[k] for k in chosen]
 
 
 def _live_surface_waypoints(img, player_y):
@@ -388,14 +449,11 @@ def _live_surface_waypoints(img, player_y):
     else:
         bottom_y = scale_y(lowest['top'] - SURFACE_STAND)
     out = []
-    for p in surf:
-        if p is lowest:                                  # the ground: points all along it (at least three)
-            for x in _spread(p, SPACING, 3):
-                out.append({'x': round(scale_x(x), 4), 'y': round(bottom_y, 4), 'is_bottom_platform': True})
-        else:
-            for x in _spread(p, SPACING * 1.15):
-                out.append({'x': round(scale_x(x), 4), 'y': round(scale_y(p['top'] - SURFACE_STAND), 4),
-                            'is_bottom_platform': False})
+    for i, x in _pick_zones(surf, lowest, _zone_budget(aw, ah)):
+        p = surf[i]
+        is_ground = p is lowest
+        out.append({'x': round(scale_x(x), 4), 'y': round(bottom_y if is_ground else scale_y(p['top'] - SURFACE_STAND), 4),
+                    'is_bottom_platform': is_ground})
     return out, info
 
 
@@ -403,10 +461,10 @@ def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
                    crop_top=0, crop_bottom=0, crop_left=0, crop_right=0):
     """
     Waypoints for a map picture, as 0-1 positions on the live minimap (live_w x live_h px).
-    Platforms: points spread along each platform (about one every SPACING px), raised to where the
-    marker really is when standing there, and only on columns where the surface really is.
-    The lowest platform (the ground) gets at least three; their height is PLAYER_Y (where the player
-    stood when the program started) when that is inside the platform, otherwise just above the surface.
+    Zones: placed where the marker really stands (just above a surface) and only on columns where the surface
+    really is. The ground gets three first; every other zone goes where it covers the most surface that is not
+    covered yet, up to a budget that grows with the minimap's size. Their height on the ground is PLAYER_Y (where
+    the player stood when the program started) when that is inside the platform, otherwise just above the surface.
     :param same_space: True when IMG is already the live minimap (no scaling/centring needed)
     :return: (waypoints, info) where info has 'anchored' (bool) and 'span' (lowest platform's
              vertical range, 0-1, or None)

@@ -10,15 +10,15 @@ character on the minimap, and plays by pressing keys, following a route of point
 
 **View:** the live minimap, the Live panel, the Activity Log and the attack speed presets.
 
-![View tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/view.png?raw=true&v=2)
+![View tab](docs/screenshots/view.png)
 
 **Edit:** the minimap with its zones, the routine and the recorded positions.
 
-![Edit tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/edit.png?raw=true&v=2)
+![Edit tab](docs/screenshots/edit.png)
 
 **Settings:** the skills table, controls, item buffs, pets and the Safety card.
 
-![Settings tab](https://github.com/zapperran/MapleAI272/blob/main/docs/screenshots/settings.png?raw=true&v=2)
+![Settings tab](docs/screenshots/settings.png)
 
 ## What it does
 
@@ -41,6 +41,10 @@ character on the minimap, and plays by pressing keys, following a route of point
   strangers, orange for party members and pale blue for guild members (yellow is you, green is an NPC). Each kind
   has its own reaction in Settings > Safety: ignore, warn, pause until they leave, stop, or close the game. All
   three close the game by default, so turn it off or change a reaction if that isn't what you want.
+- **Notices a death or a move.** If the revive window shows up (your character died), or an NPC marker appears on
+  the minimap that was not there when you started (your character was most likely moved to another map), it reacts
+  the same way: it stops, can end the game, plays the sound and tells you why. Both have their own setting in
+  Settings > Safety.
 - **Plays sounds.** One sound when it starts, another when it stops and another when a rune appears.
 
 ## The window
