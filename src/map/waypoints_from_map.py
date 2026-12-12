@@ -239,8 +239,43 @@ def _edge_runs(edge, min_w):
     return out
 
 
+def _follow_surface(diff, h_img, w_img, sign, min_len):
+    """Long, gently wavy surfaces (a bumpy ground strip) that a row-by-row search would break into pieces: look for
+    5-row windows where most columns have an edge somewhere inside, and follow the surface through the window."""
+    top, bot = int(h_img * 0.72), h_img - 5          # only the ground is followed like this
+    if bot - top < 6:
+        return []
+    edge = ((diff * sign) >= 16)
+    cover = np.array([edge[max(0, r - 2):r + 3].any(axis=0).sum() if top <= r < bot else 0 for r in range(h_img)])
+    out, used = [], np.zeros(h_img, bool)
+    for r in np.argsort(-cover):
+        if cover[r] < 0.7 * w_img:
+            break
+        if used[max(0, r - 6):r + 7].any():
+            continue
+        used[r] = True
+        win = edge[max(0, r - 2):r + 3]
+        cols = win.any(axis=0).astype(np.uint8)[None, :]
+        cols = cv2.morphologyEx(cols, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))
+        cols = cv2.morphologyEx(cols, cv2.MORPH_OPEN, np.ones((1, 9), np.uint8))[0]
+        for y, a, b in _edge_runs(cols[None, :], min_len):
+            sub = win[:, a:b + 1]
+            have = sub.any(axis=0)
+            if have.mean() < 0.7:
+                continue
+            first = sub[:, have].argmax(axis=0)
+            strength = np.abs(diff[max(0, r - 2):r + 3, a:b + 1]).max(axis=0)
+            if strength.mean() < 22:
+                continue
+            surf = int(max(0, r - 2) + np.median(first))
+            if surf >= top:                                  # the surface itself must lie in the lower part
+                out.append((surf, int(a), int(b), sign))
+    return out
+
+
 def _surface_platforms(img, min_width=None):
-    """Top surfaces of the platforms in a live minimap image: [{'x0', 'x1', 'top'}] in the image's pixels.
+    """Top surfaces of the platforms in a live minimap image: [{'x0', 'x1', 'top', 'cols'}] in the image's pixels
+    ('cols' are the columns where the surface really is, so a gap between two pieces is not stood on).
     A platform is a long horizontal edge: its surface is lighter than what is above it (a lit platform on a dark
     map) or darker (a dark platform on a bright sky), so both are looked for. The two edges of a thin platform
     count as one, and short or weak edges (sprites, clouds, vegetation) are ignored."""
@@ -250,7 +285,8 @@ def _surface_platforms(img, min_width=None):
         img = img[:, :, :3]
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     h_img, w_img = gray.shape[:2]
-    min_w = min_width or max(24, int(w_img * 0.15))
+    wide_w = min_width or max(24, int(w_img * 0.15))
+    narrow_w = max(10, wide_w // 2)                      # short platforms count when their edge is very clear
     g = gray.astype(np.int16)
     up = np.zeros_like(g)
     up[2:] = g[:-2]
@@ -258,18 +294,24 @@ def _surface_platforms(img, min_width=None):
     down[:-1] = g[1:]
     diff = down - up                                   # > 0: lighter below, < 0: darker below
 
-    found = []                                         # (row, x0, x1, sign)
+    found = []                                         # (row, x0, x1, sign, followed)
     for sign in (1, -1):
         e = ((diff * sign) >= 14).astype(np.uint8)
-        e = cv2.morphologyEx(e, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))     # bridge a mob or the marker
-        e = cv2.morphologyEx(e, cv2.MORPH_OPEN, np.ones((1, 9), np.uint8))
-        for y, a, b in _edge_runs(e, min_w):
+        e = cv2.morphologyEx(e, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))     # bridge a mob or the marker
+        e = cv2.morphologyEx(e, cv2.MORPH_OPEN, np.ones((1, 5), np.uint8))
+        for y, a, b in _edge_runs(e, narrow_w):
             if y < 3 or y > h_img - 5:
                 continue
             d = diff[y, a:b + 1] * sign
-            if d.mean() < 18 or (d >= 20).mean() < 0.55:          # a real platform edge is strong all along
+            short = b - a + 1 < wide_w
+            if not short:
+                if d.mean() < 18 or (d >= 20).mean() < 0.55:          # a real platform edge is strong all along
+                    continue
+            elif d.mean() < 34 or (d >= 20).mean() < 0.85:            # a short one has to be very clear
                 continue
-            found.append((y, a, b, sign))
+            found.append((y, a, b, sign, False, short))
+        for y, a, b, sg in _follow_surface(diff, h_img, w_img, sign, max(33, int(w_img * 0.2))):
+            found.append((y, a, b, sg, True, False))
 
     def overlap(r, s):
         return max(0, min(r[2], s[2]) - max(r[1], s[1])) / max(1, min(r[2] - r[1], s[2] - s[1]))
@@ -277,28 +319,54 @@ def _surface_platforms(img, min_width=None):
     drop, paired = set(), set()
     for i, r in enumerate(found):                       # a thin platform: the bottom edge is the opposite sign
         for j, s in enumerate(found):
-            if i != j and s[3] == -r[3] and 2 <= s[0] - r[0] <= 9 and overlap(r, s) >= 0.6:
+            if i == j or s[3] != -r[3] or overlap(r, s) < 0.6:
+                continue
+            if r[4] or s[4]:                                # a followed strip pairs only with its own lower edge
+                ok = r[4] and s[4] and 2 <= s[0] - r[0] <= max(4, int(h_img * 0.05))
+            else:
+                ok = 2 <= s[0] - r[0] <= 9
+            if ok:
                 drop.add(j)
                 paired.add(i)
 
     def solid(r):
         """A thick platform: the rows under its surface stay the same (a cloud's soft edge keeps changing)."""
-        y, a, b, sign = r
+        y, a, b, sign = r[:4]
         rows = g[y + 2:min(h_img, y + 10), a:b + 1].astype(np.float32).mean(axis=1)
         if len(rows) < 6:
             return False
         above = g[max(0, y - 3):y - 1, a:b + 1].mean()
         return abs(rows - rows[0]).max() < 9 and (rows[0] - above) * sign >= 14
 
-    kept = [r for i, r in enumerate(found) if i not in drop and (i in paired or solid(r))]
+    kept = [r for i, r in enumerate(found) if i not in drop and (i in paired or (not r[5] and (r[4] or solid(r))))]
     out = []
     for r in kept:
         n = r[2] - r[1]
         beaten = any(s is not r and abs(s[0] - r[0]) <= 2 and overlap(r, s) > 0
                      and ((s[2] - s[1]) > n or ((s[2] - s[1]) == n and s[0] < r[0])) for s in kept)
         if not beaten:
-            out.append({'x0': r[1], 'x1': r[2], 'top': float(r[0])})
+            y, a, b, sign = r[:4]
+            lo, hi = max(0, y - 2), min(h_img, y + 3)
+            raw = ((diff[lo:hi, a:b + 1] * sign) >= 14).any(axis=0)
+            out.append({'x0': r[1], 'x1': r[2], 'top': float(r[0]), 'cols': (np.flatnonzero(raw) + a).tolist()})
     return sorted(out, key=lambda p: p['top'])
+
+
+SPACING = 26.0                  # live-minimap px between the points on one surface
+
+
+def _spread(p, spacing, at_least=1):
+    """x positions (image px) spread along a platform, each on a column where the surface really is."""
+    width = p['x1'] - p['x0']
+    n = max(at_least, int(round(width / spacing)))
+    cols = np.array(p.get('cols') or list(range(p['x0'], p['x1'] + 1)))
+    out = []
+    for i in range(n):
+        want = p['x0'] + width * (i + 0.5) / n
+        x = int(cols[np.argmin(np.abs(cols - want))])
+        if all(abs(x - o) >= 6 for o in out):
+            out.append(x)
+    return out
 
 
 def _live_surface_waypoints(img, player_y):
@@ -312,6 +380,8 @@ def _live_surface_waypoints(img, player_y):
     lowest = max(surf, key=lambda p: p['top'])           # the ground: the lowest surface on the minimap
     if lowest['top'] < ah * 0.62 or lowest['x1'] - lowest['x0'] < aw * 0.2:
         return None                          # no believable ground found: let the older method place the points
+    if player_y is not None and player_y * ah > lowest['top'] + 6:
+        return None                          # the character stands below the lowest surface found: the real ground was missed
     info = {'anchored': False, 'span': (scale_y(lowest['top'] - SURFACE_STAND - 4), scale_y(lowest['top'] + 4))}
     if player_y is not None and info['span'][0] - 0.01 <= player_y <= info['span'][1]:
         bottom_y, info['anchored'] = player_y, True
@@ -319,14 +389,13 @@ def _live_surface_waypoints(img, player_y):
         bottom_y = scale_y(lowest['top'] - SURFACE_STAND)
     out = []
     for p in surf:
-        width = p['x1'] - p['x0']
-        if p is lowest:
-            for frac in (0.25, 0.5, 0.75):
-                out.append({'x': round(scale_x(p['x0'] + width * frac), 4), 'y': round(bottom_y, 4),
-                            'is_bottom_platform': True})
+        if p is lowest:                                  # the ground: points all along it (at least three)
+            for x in _spread(p, SPACING, 3):
+                out.append({'x': round(scale_x(x), 4), 'y': round(bottom_y, 4), 'is_bottom_platform': True})
         else:
-            out.append({'x': round(scale_x(p['x0'] + width / 2), 4),
-                        'y': round(scale_y(p['top'] - SURFACE_STAND), 4), 'is_bottom_platform': False})
+            for x in _spread(p, SPACING * 1.15):
+                out.append({'x': round(scale_x(x), 4), 'y': round(scale_y(p['top'] - SURFACE_STAND), 4),
+                            'is_bottom_platform': False})
     return out, info
 
 
@@ -334,10 +403,10 @@ def live_waypoints(img, live_w, live_h, player_y=None, same_space=False,
                    crop_top=0, crop_bottom=0, crop_left=0, crop_right=0):
     """
     Waypoints for a map picture, as 0-1 positions on the live minimap (live_w x live_h px).
-    Platforms: one point at the platform's centre, raised to where the marker really is when
-    standing there. The lowest platform gets three points (1/4, 1/2, 3/4 of its width); their
-    height is PLAYER_Y (where the player stood when the bot started) when that is inside the
-    platform, otherwise the old default (10 px above its centre).
+    Platforms: points spread along each platform (about one every SPACING px), raised to where the
+    marker really is when standing there, and only on columns where the surface really is.
+    The lowest platform (the ground) gets at least three; their height is PLAYER_Y (where the player
+    stood when the program started) when that is inside the platform, otherwise just above the surface.
     :param same_space: True when IMG is already the live minimap (no scaling/centring needed)
     :return: (waypoints, info) where info has 'anchored' (bool) and 'span' (lowest platform's
              vertical range, 0-1, or None)
